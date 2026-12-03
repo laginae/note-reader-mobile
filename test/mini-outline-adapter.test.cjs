@@ -75,7 +75,22 @@ test('reading marker is available with highlighting off and does not follow a st
   f.plugin.queue={items:[{}],currentIndex:0,status:'paused'};
   f.plugin.readingHighlights={session:{file:f.file,mtime:1,text:f.text,kind:'markdown',ranges:[[{kind:'markdown',from:f.text.indexOf('## Child')}]]}};
   f.plugin.settings.readingHighlight=false;assert.equal(f.adapter.positions(f.view,data).reading,1);
-  f.file.stat.mtime++;assert.equal(f.adapter.positions(f.view,data).reading,-1);
+  f.file.stat.mtime++;assert.equal(f.adapter.positions(f.view,data).reading,1);
+  data.text+=' Changed.';assert.equal(f.adapter.positions(f.view,data).reading,-1);
+});
+
+test('return to reading resumes follow only for the source session captured before revealing the pane',async()=>{
+  const f=fixture(),data=await f.adapter.load(f.view,()=>false);
+  f.view.editor.scrollIntoView=()=>{};
+  f.plugin.queue={items:[{}],currentIndex:0,status:'paused'};
+  const session={file:f.file,mtime:1,text:f.text,kind:'markdown',ranges:[[{kind:'markdown',from:f.text.indexOf('## Child')}]]};
+  f.plugin.readingHighlights={session};
+  f.adapter.pauseFollow(f.view);assert.equal(session.followPaused,true);
+  await f.adapter.returnReading(f.view,data);assert.equal(session.followPaused,false);
+  session.followPaused=true;
+  const next={...session};
+  f.plugin.app.workspace.revealLeaf=async()=>{f.plugin.readingHighlights.session=next};
+  await f.adapter.returnReading(f.view,data);assert.equal(next.followPaused,true);
 });
 
 test('edge navigation uses the active source and rejects cancelled or changed targets after revealing its pane', async () => {

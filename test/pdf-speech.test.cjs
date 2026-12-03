@@ -12,6 +12,24 @@ function page(items = fixture(), settings = {}) {
   return { pageNumber: 1, text: layout.text, layout, mathChanges: pdfMathChanges(layout, items, settings) };
 }
 
+test('two aligned formula rows and their right-hand number are omitted together without consuming prose', () => {
+  const items = [item('The short label x is kept in the text.',40,735),
+    item('The following display defines the map:',40,716),
+    item('a = max(u, v - w),',190,665,'italic'),item('(1)',518,652),
+    item('b = min(u, v + w).',190,642,'italic'),item('The walking tour resumes here.',40,580)];
+  items[0].width=400;items[1].width=400;items[5].width=400;
+  const before=JSON.stringify(items);
+  for(const mode of ['smart','skip','all']){
+    const settings={academicMathMode:mode,academicSkipNotice:true,mathReadingLanguage:'english'};
+    const p=page(items,settings);
+    const full=preparePdfSpeech(p.text,p).replace(/\s+/g,' ').trim();
+    assert.equal(preparePdfSelection(p.text,[p]).replace(/\s+/g,' ').trim(),full);
+    if(mode==='all'){assert.match(full,/max/);assert.match(full,/min/);}
+    else assert.equal(full,'The short label x is kept in the text. The following display defines the map: Formula. The walking tour resumes here.');
+  }
+  assert.equal(JSON.stringify(items),before);
+});
+
 test('wrapped citations keep their language and selection bounds rather than becoming spoken brackets', () => {
   const { sanitizeAcademicTextForSpeech: format } = require('../src/speech-text');
   for (const opts of [{academicIntervalStyle:'range'}, {readingProfile:'study'}, {academicMathMode:'skip'}]) {

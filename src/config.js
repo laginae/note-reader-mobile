@@ -133,6 +133,7 @@ const DEFAULT_SETTINGS = Object.freeze({
   mathReadingLanguage: 'english',
   rememberReadingPosition: false,
   readingHighlight: true,
+    readingFollow: false,
   readingPositions: {},
 });
 
@@ -237,6 +238,7 @@ function normalizeSettings(value) {
       : DEFAULT_SETTINGS.mathReadingLanguage,
     rememberReadingPosition: source.rememberReadingPosition === true,
     readingHighlight: source.readingHighlight !== false,
+    readingFollow: source.readingFollow === true,
     readingPositions: source.readingPositions && typeof source.readingPositions === 'object'
       ? source.readingPositions
       : {},

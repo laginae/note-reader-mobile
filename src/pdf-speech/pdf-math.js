@@ -1,4 +1,5 @@
 'use strict';
+const { pdfDisplayBlocks } = require('@laginae/note-reader-core/pdf-display-blocks');
 
 const { academicOptions, contextualMathOptions, mathSpeech, omission, formulaNoticeWithPause, formulaNoticeEnding, complexListeningMath } = require('./academic-speech');
 const { structuredMathSpeech } = require('./structured-math');
@@ -220,24 +221,13 @@ function pdfMathChanges(layout, items, settings = {}, names = {}, encodingContex
   }
   // Group adjacent display rows within one column before deciding complexity;
   // fractions, limits and equation numbers must not leak as isolated audio.
-  let block = [];
-  const finishBlock = () => {
+  for (const indices of pdfDisplayBlocks(rows, { height, twoColumn: layout.twoColumn, pageWidth: layout.pageWidth })) {
+    const block = indices.map(i => rows[i]);
     if (filtering && block.some(row => row.supported) && block.some(row => row.equation)
       && (skipAll || block.length > 1 || complex(block.map(row => row.analysisText).join(' ')))) {
       block.forEach((row, i) => { row.skipDisplay = true; row.continuation = i > 0; });
     }
-    block = [];
-  };
-  for (const row of rows) {
-    const previous = block.at(-1)?.line;
-    if (!row.display || (previous && (previous.y - row.line.y < 0 || previous.y - row.line.y > height * 2.6
-      || (Math.max(...block.map(item => item.line.xMax)) < row.line.xMin
-        && !(block.some(item => item.repaired) && /^\s*\(\d{1,3}\)\s*$/.test(row.line.text)
-          && row.line.xMin - Math.max(...block.map(item => item.line.xMax)) <= height * 10))
-      || Math.min(...block.map(item => item.line.xMin)) > row.line.xMax))) finishBlock();
-    if (row.display) block.push(row);
   }
-  finishBlock();
   // Prefer the same line or preceding prose. A page starting with formulas
   // uses the following prose; formula glyphs alone do not identify a language.
   let context = '';

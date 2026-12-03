@@ -106,6 +106,7 @@ test('reading menu and floating icon preferences do not interrupt playback', asy
   plugin.settings.persistentAudioCache=true;
   plugin.settings.backgroundAudio=true;
   plugin.settings.readingHighlight=false;
+  plugin.settings.readingFollow=true;
   plugin.settings.ocrEnabled=true;
   plugin.settings.miniOutlineMode='off';
   plugin.settings.miniOutlineSide='left';
@@ -1037,10 +1038,61 @@ test('HTML source reading, saved anchors and cancellation never pass markup to s
   plugin.startTextSession = (text, context) => { result = { text, context }; };
   await plugin.readFile(); assert.match(result.text, /Earlier/); assert.doesNotMatch(result.text, /<|never/);
   plugin.settings.readingPositions[source.view.file.path] = { anchor: 'Resume at this sentence.', kind: 'markdown' };
+  plugin.startPreparedChunks = (chunks, context) => { result = { text: chunks.map(chunk => chunk.text).join(' '), context }; };
   await plugin.resumeFile(); assert.equal(result.text, 'Resume at this sentence.');
   let finish; result = null; plugin.app.vault.cachedRead = () => new Promise((resolve) => { finish = resolve; });
   const pending = plugin.readFile(); plugin.stopReading({ quiet: true }); finish('<p>Cancelled.</p>'); await pending;
   assert.equal(result, null);
+});
+
+test('cached resume seeks only the same audio; missing, changed and unseekable caches play from the segment start', async t => {
+  const { chunkDigest } = require('../src/cached-resume');
+  const { audioCacheKey } = require('../src/device-audio-cache');
+  for (const mode of ['same','missing','replacement','short','clear-during-read','revoked-during-read','legacy','changed-voice']) await t.test(mode,async()=>{
+    const plugin=fixture({speechEngine:'mimo',mimoConsent:true,persistentAudioCache:true,onlinePrefetch:false});
+    plugin.renderViews=()=>{}; plugin.queue=createPlaybackQueueState([{id:'public',text:multipartText}]);
+    const checkpoint={audioId:'a'.repeat(32),digest:await chunkDigest(multipartText),length:multipartText.length,partIndex:1,audioTime:3};
+    plugin.resumeCheckpoint=checkpoint;
+    const plan=plugin.onlinePlan(0,multipartText), key=await audioCacheKey(plan[1].text,{...plugin.cacheSpeechSettings(),speed:1},plan[1].context);
+    if(mode==='changed-voice')plugin.settings.mimoVoice='茉莉';
+    const data={audioId:mode==='replacement'?'b'.repeat(32):mode==='legacy'?undefined:checkpoint.audioId,arrayBuffer:new ArrayBuffer(8),mimeType:'audio/wav'};
+    let generation=0,probes=0;const requested=[],played=[];
+    plugin.deviceAudioCache={token:()=>generation,async get(k){
+      probes++;if(mode==='clear-during-read')generation++;
+      if(mode==='revoked-during-read')plugin.settings.mimoConsent=false;
+      return mode==='missing'||k!==key?null:data;
+    }};
+    plugin.prepareOnlineAudio=async part=>{requested.push(part.key);return {...data,audioId:undefined}};
+    const OriginalAudio=global.Audio;
+    global.Audio=class {
+      constructor(){this.currentTime=0;this.duration=mode==='short'?2:30;this.readyState=1;}
+      play(){played.push({part:plugin.playingPartIndex,time:this.currentTime});setImmediate(()=>this.onended?.());return Promise.resolve();}
+      pause(){} removeAttribute(){} load(){}
+    };
+    try {
+      assert.equal(await plugin.playOnlineParts(multipartText,1,1),'ended');
+      assert.equal(probes,1);
+      if(mode==='same'){
+        assert.deepEqual(played[0],{part:1,time:3});assert.equal(requested.length,plan.length-2);
+      }else{
+        assert.deepEqual(played[0],{part:0,time:0});assert.equal(requested.length,plan.length);
+      }
+    }finally{global.Audio=OriginalAudio;}
+  });
+});
+
+test('checkpoint capture and cancelled resume never affect a replacement session',async()=>{
+  const {chunkDigest}=require('../src/cached-resume');
+  const plugin=fixture({speechEngine:'mimo',rememberReadingPosition:true,persistentAudioCache:true});
+  const file={path:'public.md',extension:'md',stat:{mtime:1}};
+  const item=plugin.queue.items[0];item.metadata={filePath:file.path,kind:'markdown',pageNumber:1,chunkIndex:0};
+  plugin.activeAudio={noteReaderItem:item,currentTime:3,duration:30,noteReaderCheckpoint:{
+    audioId:'a'.repeat(32),digest:await chunkDigest(item.text),length:item.text.length,partIndex:0}};
+  await plugin.rememberPosition(item);
+  assert.equal(plugin.settings.readingPositions[file.path].cachedAudio.audioTime,3);
+  plugin.getActiveFile=()=>file;let starts=0;plugin.startPreparedChunks=()=>starts++;
+  const pending=plugin.startResumeChunks([item.text],{file,kind:'markdown'},plugin.settings.readingPositions[file.path]);
+  plugin.sessionId++;await pending;assert.equal(starts,0);
 });
 
 test('HTML rendered selection uses its exact remaining text and the toolbar supports local HTML', async () => {

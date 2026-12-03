@@ -83,11 +83,37 @@ test('preview highlighting follows chunk changes, remains on pause, clears on st
 });
 
 test('editing the note or switching files clears all old marks without affecting playback', () => {
-  for (const change of [f => { f.view.editor.getValue = () => 'Changed'; }, f => { f.file.stat.mtime++; }, f => { f.view.file = { path: 'elsewhere.md' }; }]) {
+  for (const change of [f => { f.view.editor.getValue = () => 'Changed'; }, f => { f.view.file = { path: 'elsewhere.md' }; }]) {
     const f = controllerFixture(); f.controller.update(); change(f); f.controller.update();
     assert.ok(f.sections.every(s => s.el.classList.values.size === 0));
     assert.equal(f.plugin.queue.status, 'playing');
   }
+});
+
+test('a Markdown autosave timestamp alone does not invalidate the unchanged source', () => {
+  const f = controllerFixture(); f.controller.update(); f.file.stat.mtime++; f.controller.update();
+  assert.ok(f.controller.current()); assert.ok(f.sections.some(s => s.el.classList.values.size > 0));
+});
+
+test('follow pauses for this source only, stays paused across redraws and resets on a new reading', () => {
+  const f=controllerFixture(),calls=[];
+  f.plugin.settings.readingFollow=true;
+  f.view.previewMode.applyScroll=line=>calls.push(line);
+  f.controller.update();assert.equal(calls.length,1);
+  f.controller.session.followPaused=true;f.plugin.queue.currentIndex=2;f.controller.update();
+  assert.equal(calls.length,1);
+  f.controller.update(true);assert.equal(calls.length,1);
+  f.controller.begin(f.view.editor.getValue(),['Example','First passage.','Second passage.'],
+    {file:f.file,sourceText:f.view.editor.getValue(),sourceOffset:0},clean);
+  f.controller.update();assert.equal(calls.length,2);assert.notEqual(f.controller.session.followPaused,true);
+});
+
+test('auto-follow can be enabled without painting a highlight',()=>{
+  const f=controllerFixture(),calls=[];
+  f.plugin.settings.readingFollow=true;f.plugin.settings.readingHighlight=false;
+  f.view.previewMode.applyScroll=line=>calls.push(line);
+  f.controller.update();assert.equal(calls.length,1);
+  assert.ok(f.sections.every(s=>s.el.classList.values.size===0));
 });
 
 test('PDF overlays use the nested viewer viewport, ignore pointer events via CSS, and are removed on stop', () => {

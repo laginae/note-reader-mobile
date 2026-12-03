@@ -4,6 +4,7 @@ const { markdownOutline, sectionText } = require('./document-outline');
 const { htmlReaderDocument, extractHtmlTree } = require('./html-text');
 const { browsingIndex, elementHeading, pdfViewer, scrollDocumentEdge } = require('./mini-outline-position');
 const { academicOptions } = require('@laginae/note-reader-core');
+const { locateReadingTarget } = require('./reading-follow');
 
 function mobileMiniAdapter(plugin) {
   const workspace = plugin.app.workspace;
@@ -13,7 +14,7 @@ function mobileMiniAdapter(plugin) {
   const current = (view, data) => {
     const session = plugin.readingHighlights?.session, queue = plugin.queue;
     if (!session || !queue?.items.length || ['complete', 'error'].includes(queue.status)
-      || session.file !== data.file || session.mtime !== data.file.stat?.mtime
+      || session.file !== data.file || (data.kind !== 'markdown' && session.mtime !== data.file.stat?.mtime)
       || (data.kind === 'markdown' && session.text !== data.text)
       || (data.kind === 'html' && (session.doc !== data.doc || session.invalid))) return null;
     return { session, target: session.ranges[queue.currentIndex]?.[0] };
@@ -60,7 +61,10 @@ function mobileMiniAdapter(plugin) {
       }
       return !cancelled() && plugin.isOutlineCurrent(file, key) ? { ...data, file, key } : null;
     },
-    pauseFollow() {},
+    pauseFollow(view) {
+      const session = plugin.readingHighlights?.session;
+      if (session?.file === view.file) session.followPaused = true;
+    },
     async locateEdge(view, data, end, cancelled = () => false) {
       if (cancelled()) return;
       if (!valid(view, data)) throw Error('Changed');
@@ -89,15 +93,11 @@ function mobileMiniAdapter(plugin) {
     },
     async returnReading(view, data) {
       if (!valid(view, data)) return;
+      const session = plugin.readingHighlights?.session;
       await workspace.revealLeaf(view.leaf);
       const target = current(view, data)?.target;
-      if (!valid(view, data) || !target) return;
-      if (target.kind === 'markdown') {
-        const line = data.text.slice(0, target.from).split('\n').length - 1;
-        if (view.getMode?.() === 'preview') view.previewMode?.applyScroll(line);
-        else view.editor?.scrollIntoView({ from: { line, ch: 0 }, to: { line, ch: 0 } }, true);
-      } else if (target.kind === 'html') target.element?.scrollIntoView({ block: 'center' });
-      else pdfViewer(view)?.scrollPageIntoView?.({ pageNumber: target.page, destArray: [null, { name: 'XYZ' }, target.rect[0], Math.max(target.rect[1], target.rect[3]), null] });
+      if (!valid(view, data) || !target || plugin.readingHighlights?.session !== session) return;
+      if (locateReadingTarget({ ...data, view, targets: [target] }) && session) session.followPaused = false;
     },
     positions(view, data) {
       let reading = -1;

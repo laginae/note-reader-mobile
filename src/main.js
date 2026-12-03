@@ -1,7 +1,8 @@
 'use strict';
 const { PlaybackTimings, PreparationPool } = require('./preparation-pool');
 const { BackgroundAudioControls, mayPlayHidden } = require('./background-audio');
-const { audioCacheKey, deviceCacheFor, addDeviceCacheSettings, startDeviceCacheMaintenance } = require('./device-audio-cache');
+const { audioCacheKey, deviceCacheFor, addDeviceCacheSettings, startDeviceCacheMaintenance, newAudioId } = require('./device-audio-cache');
+const { chunkDigest, restorePreparedChunks, audioCheckpoint } = require('./cached-resume');
 const { ELEVENLABS_MODELS } = require('./openrouter-elevenlabs');
 const { getOpenRouterPricing } = require('./openrouter-pricing');
 const { disclosure, renderEngineChoice, renderPreview } = require('./engine-setup');
@@ -480,7 +481,7 @@ class NoteReaderMobilePlugin extends Plugin {
   speechConfigurationKey() {
     // Reading preferences shape the next prepared text, not the current voice session.
     const { readingProfile, academicMathMode, academicMathStyle, academicIntervalStyle, academicFunctionStyle, academicTableMode, academicTableRepeatHeaders, academicSkipNotice, ...other } = this.settings;
-    const { miniOutlineMode, miniOutlineSide, miniOutlineHover, miniOutlineDepth, miniOutlineTransparent, miniOutlineDoubleClick, miniOutlineWidth, miniOutlineTitleLines, miniOutlineStartup, miniOutlinePlaybackDisplay, miniOutlineCollapsedStyle, floatingPauseButton, floatingStopButton, floatingSeekButtons, floatingSpeedButtons, floatingRightClickVolume, ocrEnabled, readingHighlight, persistentAudioCache, backgroundAudio, readingContextMenu, readingFloatingToolbar, readingFloatingAction, speed, volume, settingsLanguage, readingPositions, rememberReadingPosition, chunkLimits, stripMarkdown, mathReadingLanguage, pdfSkipHeaders, pdfFootnoteMode, speechTerms, speechTermsEnabled, ...speech } = other;
+    const { miniOutlineMode, miniOutlineSide, miniOutlineHover, miniOutlineDepth, miniOutlineTransparent, miniOutlineDoubleClick, miniOutlineWidth, miniOutlineTitleLines, miniOutlineStartup, miniOutlinePlaybackDisplay, miniOutlineCollapsedStyle, floatingPauseButton, floatingStopButton, floatingSeekButtons, floatingSpeedButtons, floatingRightClickVolume, ocrEnabled, readingHighlight, readingFollow, persistentAudioCache, backgroundAudio, readingContextMenu, readingFloatingToolbar, readingFloatingAction, speed, volume, settingsLanguage, readingPositions, rememberReadingPosition, chunkLimits, stripMarkdown, mathReadingLanguage, pdfSkipHeaders, pdfFootnoteMode, speechTerms, speechTermsEnabled, ...speech } = other;
     return JSON.stringify(speech);
   }
 
@@ -1033,18 +1034,18 @@ class NoteReaderMobilePlugin extends Plugin {
       new Notice(!file ? ui.noFile : ui.noResume);
       return;
     }
-    if (isHtmlFile(file)) { await this.readHtml(file, position.anchor, ui.sourceResume); return; }
+    if (isHtmlFile(file)) { await this.readHtml(file, '', ui.sourceResume, position); return; }
     if (position.kind === 'pdf' && String(file.extension || '').toLowerCase() === 'pdf') {
       await this.readPdf(file, {
-        anchor: position.anchor,
+        resumePosition: position,
         sourceLabel: ui.sourceResume,
         startPageNumber: position.pageNumber,
       });
       return;
     }
     const text = await this.app.vault.cachedRead(file);
-    const sliced = sliceTextFromReadingPosition(text, position);
-    this.startTextSession(sliced.text, { file, kind: 'markdown', sourceLabel: ui.sourceResume });
+    await this.startResumeChunks(splitTextForSpeechChunks(this.prepareText(text), this.getChunkLimits()),
+      { file, kind: 'markdown', sourceLabel: ui.sourceResume, sourceText: text }, position);
   }
 
   prepareText(text) {
@@ -1101,7 +1102,7 @@ class NoteReaderMobilePlugin extends Plugin {
     }
   }
 
-  async readHtml(file, anchor, sourceLabel) {
+  async readHtml(file, anchor, sourceLabel, resumePosition = null) {
     if (file.stat?.size > MAX_HTML_BYTES) throw new Error('HTML exceeds the 20 MiB limit.');
     const operation = this.beginOperation('extracting');
     const mtime = file.stat?.mtime;
@@ -1114,6 +1115,8 @@ class NoteReaderMobilePlugin extends Plugin {
       if (!sliced.matched) throw new Error('Could not find the selected/saved HTML position. Select it again in HTML Reader. / 无法定位所选或保存位置，请在 HTML Reader 中重新选择。');
       text = sliced.text;
     }
+    if (resumePosition) return this.startResumeChunks(splitTextForSpeechChunks(this.prepareText(text), this.getChunkLimits()),
+      { file, kind: 'markdown', sourceLabel }, resumePosition);
     this.startTextSession(text, { file, kind: 'markdown', sourceLabel });
   }
 
@@ -1282,12 +1285,15 @@ class NoteReaderMobilePlugin extends Plugin {
       if (!chunks.length && (context.footnoteMode || this.settings.pdfFootnoteMode) === 'footnotes') {
         this.stopReading({ quiet: true }); new Notice(ui.noFootnotes); return;
       }
-      this.startPreparedChunks(chunks, {
+      const startContext = {
         file,
         kind: 'pdf',
         sourceLabel: context.sourceLabel,
         highlightRanges: mapSpeechBlocks(pdfHighlightBlocks(pages, value => this.prepareText(value)), chunks),
-      });
+      };
+      if (context.resumePosition) await this.startResumeChunks(chunks,
+        { ...startContext, highlightBlocks: pdfHighlightBlocks(pages, value => this.prepareText(value)) }, context.resumePosition);
+      else this.startPreparedChunks(chunks, startContext);
     } catch (error) {
       if (operationId === this.sessionId) {
         this.fail(error);
@@ -1318,6 +1324,16 @@ class NoteReaderMobilePlugin extends Plugin {
     );
     this.startPreparedChunks(chunks, { ...context, highlightRaw: text,
       ...(context.highlightBlocks ? { highlightRanges: mapSpeechBlocks(context.highlightBlocks, chunks) } : {}) });
+  }
+
+  async startResumeChunks(chunks, context, position) {
+    const owner = this.sessionId, file = context.file, mtime = file.stat?.mtime;
+    const result = await restorePreparedChunks(chunks, position);
+    if (this.sessionId !== owner || file.stat?.mtime !== mtime || this.getActiveFile() !== file) return;
+    if (!result) throw new Error('The saved passage cannot be uniquely located. Select the starting point again. / 无法唯一定位保存位置，请重新选择起点。');
+    this.startPreparedChunks(result.chunks, { ...context, resumeCheckpoint: result.checkpoint,
+      highlightRaw: result.chunks.map(chunk => chunk.text).join(' '),
+      ...(context.highlightBlocks ? { highlightRanges: mapSpeechBlocks(context.highlightBlocks, result.chunks) } : {}) });
   }
 
   startPreparedChunks(chunks, context) {
@@ -1358,6 +1374,7 @@ class NoteReaderMobilePlugin extends Plugin {
       this.readingHighlights.begin(context.highlightRaw, chunks, context, value => this.prepareText(value));
     } catch { this.readingHighlights?.dispose(); }
     this.resetPreparation(true);
+    this.resumeCheckpoint = context.resumeCheckpoint || null;
     this.playbackTimings.begin('sessionToPlaying');
     this.sourceLabel = context.sourceLabel || '';
     this.statusDetail = '';
@@ -1534,7 +1551,10 @@ class NoteReaderMobilePlugin extends Plugin {
       if (cached) { this.playbackTimings.count('deviceCacheHit'); return cached; }
       this.playbackTimings.count('deviceCacheMiss');
       const audio = await synthesizeOnlineChunk(part.text, settings, this.app, undefined, currentSettings, context);
-      if (sessionId === this.sessionId) void cache.put(key, audio, token);
+      if (sessionId === this.sessionId) {
+        audio.audioId = newAudioId();
+        void cache.put(key, audio, token);
+      }
       return audio;
     }, {
       background,
@@ -1543,10 +1563,36 @@ class NoteReaderMobilePlugin extends Plugin {
     });
   }
 
+  cacheSpeechSettings() {
+    const snapshot = this.sessionSpeechSettings || this.settings;
+    return { ...this.settings, speechTerms: snapshot.speechTerms, speechTermsEnabled: snapshot.speechTermsEnabled,
+      openRouterContext: snapshot.openRouterContext === true && this.settings.openRouterContext === true };
+  }
+
+  cacheSpeechAllowed(settings) {
+    const prefix = settings.speechEngine === 'remote-cosyvoice' ? 'remote' : settings.speechEngine === 'openrouter' ? 'openRouter' : settings.speechEngine;
+    return settings.speechEngine === 'byok' ? hasByokConsent(settings.byokProfile) : settings[prefix + 'Consent'] === true;
+  }
+
   async playOnlineParts(text, sessionId, runId) {
     const index = this.queue.currentIndex;
     const plan = this.onlinePlan(index, text);
+    const checkpoint = index === 0 ? this.resumeCheckpoint : null;
+    const cache = checkpoint && this.settings.persistentAudioCache ? deviceCacheFor(this) : null, generation = cache?.token();
+    let resumed = null;
+    if (checkpoint && this.settings.persistentAudioCache && plan[checkpoint.partIndex]) {
+      const part = plan[checkpoint.partIndex], settings = this.cacheSpeechSettings();
+      const signature = onlineConfiguration(settings);
+      if (this.cacheSpeechAllowed(settings)) {
+        try { resumed = await cache.get(await audioCacheKey(part.text, { ...settings, speed: 1 }, part.context)); } catch {}
+        if (!this.cacheSpeechAllowed(this.cacheSpeechSettings()) || signature !== onlineConfiguration(this.cacheSpeechSettings())
+          || generation !== cache.token() || resumed?.audioId !== checkpoint.audioId) resumed = null;
+      }
+    }
+    if (sessionId !== this.sessionId || runId !== this.runId) return 'cancelled';
+    this.resumeCheckpoint = null;
     for (const [partIndex, part] of plan.entries()) {
+      if (resumed && partIndex < checkpoint.partIndex) continue;
       await this.waitUntilResumed(sessionId, runId);
       if (sessionId !== this.sessionId || runId !== this.runId) return 'cancelled';
       const prefetch = () => {
@@ -1555,19 +1601,27 @@ class NoteReaderMobilePlugin extends Plugin {
         const next = plan[partIndex + 1] || (this.queue.items[index + 1] && this.onlinePlan(index + 1)[0]);
         if (next) this.prepareOnlineAudio(next, sessionId, true).catch(() => {});
       };
-      const outcome = await this.playOnlineChunk(part.text, sessionId, runId, part.context, part.key, prefetch);
+      this.playingPartIndex = partIndex;
+      const exact = resumed && partIndex === checkpoint.partIndex
+        ? { data: resumed, time: checkpoint.audioTime, generation, signature: onlineConfiguration(this.cacheSpeechSettings()) } : null;
+      const outcome = await this.playOnlineChunk(part.text, sessionId, runId, part.context, part.key, prefetch, exact);
+      if (outcome === 'resume-fallback') {
+        resumed = null;
+        return this.playOnlineParts(text, sessionId, runId);
+      }
       if (outcome !== 'ended' || sessionId !== this.sessionId || runId !== this.runId) return 'cancelled';
     }
     return 'ended';
   }
 
-  async playOnlineChunk(text, sessionId, runId, context = {}, key = `${sessionId}:direct:${text}`, prefetch = () => {}) {
+  async playOnlineChunk(text, sessionId, runId, context = {}, key = `${sessionId}:direct:${text}`, prefetch = () => {}, exact = null) {
+    this.playbackTimings ||= new PlaybackTimings();
     await this.waitUntilResumed(sessionId, runId);
     if (sessionId !== this.sessionId || runId !== this.runId) return 'cancelled';
     this.statusDetail = getUi(this.settings).synthesizing;
     this.phaseOverride = 'synthesizing';
     this.renderViews();
-    const preparation = this.prepareOnlineAudio({ text, key, context }, sessionId);
+    const preparation = exact ? Promise.resolve(exact.data) : this.prepareOnlineAudio({ text, key, context }, sessionId);
     const waitStarted = this.playbackTimings.now();
     prefetch();
     const audioData = await preparation;
@@ -1579,9 +1633,17 @@ class NoteReaderMobilePlugin extends Plugin {
     if (sessionId !== this.sessionId || runId !== this.runId) {
       return 'cancelled';
     }
+    const item = getCurrentPlaybackItem(this.queue);
+    let digest = null;
+    if (this.settings.rememberReadingPosition && audioData.audioId) {
+      try { digest = await chunkDigest(item.text); } catch {}
+    }
+    if (sessionId !== this.sessionId || runId !== this.runId) return 'cancelled';
     const blob = new Blob([audioData.arrayBuffer], { type: audioData.mimeType });
     const url = URL.createObjectURL(blob);
     const audio = new Audio(url);
+    audio.noteReaderItem = item;
+    audio.noteReaderCheckpoint = { audioId: audioData.audioId, digest, length: item.text.length, partIndex: this.playingPartIndex || 0 };
     const loadingStarted = this.playbackTimings.now();
     let measuredPlaying = false;
     audio.onplaying = () => {
@@ -1593,7 +1655,14 @@ class NoteReaderMobilePlugin extends Plugin {
     };
     audio.playbackRate = this.settings.speed;
     audio.volume = this.settings.volume ?? 1;
-    audio.onloadedmetadata = audio.ontimeupdate = audio.ondurationchange = () => this.renderViews();
+    audio.ontimeupdate = () => {
+      this.renderViews();
+      if (this.activeAudio === audio && Date.now() - (audio.noteReaderSavedAt || 0) >= 5000) {
+        audio.noteReaderSavedAt = Date.now();
+        void this.rememberPosition(item).catch(() => {});
+      }
+    };
+    audio.ondurationchange = () => this.renderViews();
     this.activeAudio = audio;
     this.activeAudioUrl = url;
     this.statusDetail = '';
@@ -1601,12 +1670,13 @@ class NoteReaderMobilePlugin extends Plugin {
     this.renderViews();
 
     return new Promise((resolve, reject) => {
-      let settled = false;
+      let settled = false, metadataTimer;
       const settle = (outcome, error) => {
         if (settled) {
           return;
         }
         settled = true;
+        clearTimeout(metadataTimer);
         this.activePlaybackSettle = null;
         this.cleanupAudio();
         if (error) {
@@ -1626,11 +1696,30 @@ class NoteReaderMobilePlugin extends Plugin {
         settle('ended');
       };
       audio.onerror = () => settle('', new Error('The synthesized audio could not be played on this device.'));
-      this.requestAudioPlayback(audio, (error) => {
+      const play = () => this.requestAudioPlayback(audio, (error) => {
         if (!settled && !this.pauseForBlockedAudio(error, audio)) {
           settle('', new Error('The synthesized audio could not be played on this device.'));
         }
       });
+      let requested = false;
+      const ready = () => {
+        if (settled || requested) return;
+        clearTimeout(metadataTimer);
+        if (sessionId !== this.sessionId || runId !== this.runId || this.activeAudio !== audio) { settle('cancelled'); return; }
+        if (exact) {
+          if (!this.settings.persistentAudioCache || !this.cacheSpeechAllowed(this.cacheSpeechSettings())
+            || exact.signature !== onlineConfiguration(this.cacheSpeechSettings())
+            || deviceCacheFor(this).token() !== exact.generation
+            || !Number.isFinite(audio.duration) || exact.time >= audio.duration - .25) { settle('resume-fallback'); return; }
+          try { audio.currentTime = exact.time; } catch { settle('resume-fallback'); return; }
+          if (Math.abs(audio.currentTime - exact.time) > .2) { settle('resume-fallback'); return; }
+        }
+        requested = true;
+        play();
+      };
+      audio.onloadedmetadata = ready;
+      if (!exact || audio.readyState >= 1) ready();
+      else { metadataTimer = setTimeout(() => settle('resume-fallback'), 5000); audio.load(); }
     });
   }
 
@@ -1663,6 +1752,7 @@ class NoteReaderMobilePlugin extends Plugin {
   }
 
   cancelActivePlayback() {
+    if (this.settings.rememberReadingPosition && this.activeAudio) void this.rememberPosition(getCurrentPlaybackItem(this.queue)).catch(() => {});
     const settle = this.activePlaybackSettle;
     this.activePlaybackSettle = null;
     if (typeof window !== 'undefined' && window.speechSynthesis) {
@@ -1695,6 +1785,7 @@ class NoteReaderMobilePlugin extends Plugin {
       return;
     }
     this.pauseRequested = true;
+    void this.rememberPosition(getCurrentPlaybackItem(this.queue)).catch(() => {});
     this.preparationPool?.pause(true);
     this.playbackTimings?.suspend();
     this.queue = reducePlaybackQueueState(this.queue, { type: 'pause' });
@@ -1815,6 +1906,8 @@ class NoteReaderMobilePlugin extends Plugin {
       kind: item.metadata.kind,
       pageNumber: item.metadata.pageNumber,
       updatedAt: Date.now(),
+      ...(this.settings.persistentAudioCache && this.activeAudio?.noteReaderItem === item
+        && audioCheckpoint(this.activeAudio) ? { cachedAudio: audioCheckpoint(this.activeAudio) } : {}),
     });
     await this.saveSettings();
   }
@@ -2034,6 +2127,16 @@ class NoteReaderMobileSettingTab extends PluginSettingTab {
     }
 
     if (this.activeTab === 'playback') {
+    new Setting(containerEl)
+      .setName(this.plugin.settings.settingsLanguage === 'chinese' ? '自动跟随朗读（实验性）' : 'Auto-follow reading (experimental)')
+      .setDesc(this.plugin.settings.settingsLanguage === 'chinese'
+        ? '默认关闭。随新分段定位；手动滑动暂停本次跟随，在迷你目录中返回朗读位置后恢复。不是逐句滚动。'
+        : 'Off by default. Locate each new segment; manual browsing pauses following for this session. Return to reading in the mini outline to resume. Not sentence-level scrolling.')
+      .addToggle(toggle => toggle.setValue(this.plugin.settings.readingFollow).onChange(async value => {
+        this.plugin.settings.readingFollow = value;
+        if (this.plugin.readingHighlights?.session) this.plugin.readingHighlights.session.followPaused = false;
+        this.plugin.readingHighlights?.update(true); await this.plugin.saveSettings();
+      }));
     addReadingMenuSettings(containerEl, this.plugin, Setting);
     addMiniOutlineSettings(this.plugin, containerEl, Setting);
     containerEl.createEl('h3', { cls: 'cozy-reader-settings-heading', text: languageIndex === 2 ? '播放' : 'Playback' });
