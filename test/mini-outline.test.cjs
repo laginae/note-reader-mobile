@@ -38,6 +38,25 @@ function sectionMenu(f, index) {
   return f.menus.at(-1);
 }
 
+test('closing a popout releases layout timers and transfers only the pin, not the old view', async t => {
+  const f = fixture(); t.after(f.cleanup);
+  await f.panel.open({ pin: true });
+  f.panel.scheduleLayout(true);
+  Object.defineProperty(f.doc, 'defaultView', { value: null, configurable: true });
+  assert.doesNotThrow(() => { f.panel.layout(); f.panel.layoutControls(); f.panel.configure(); });
+  f.manager.sync(f.doc);
+  assert.equal(f.panel.destroyed, true);
+  assert.equal(f.manager.panels.size, 0); assert.equal(f.manager.currentPanel, null);
+  assert.equal(f.manager.playback.views.length, 0);
+  const fresh = new JSDOM('<main></main>'); t.after(() => fresh.window.close());
+  const view = { file: { path:'other-public.md' }, containerEl: fresh.window.document.querySelector('main') };
+  f.adapter.views = () => [view]; f.adapter.activeView = () => view;
+  f.manager.sync(); await tick();
+  assert.equal(f.manager.currentPanel.opened, true);
+  assert.equal(f.manager.currentPanel.state.pinned, true);
+  delete f.doc.defaultView;
+});
+
 test('mini outline pause works without loading headings or opening the main toolbar and stays synchronized', async t => {
   const f=fixture();t.after(f.cleanup);let paused=false,calls=0;
   f.adapter.playback=()=>({active:true,session:1,canToggle:true,paused,title:'Public sample'});

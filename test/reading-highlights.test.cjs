@@ -116,6 +116,107 @@ test('auto-follow can be enabled without painting a highlight',()=>{
   assert.ok(f.sections.every(s=>s.el.classList.values.size===0));
 });
 
+test('returning to a rebuilt Markdown file only restores marks for identical text and path', t => {
+  const f = controllerFixture(); t.after(() => f.controller.dispose());
+  f.plugin.settings.readingFollow = true;
+  const calls = []; f.view.previewMode.applyScroll = line => calls.push(line);
+  f.controller.update(); f.plugin.queue.status = 'paused';
+  f.view.file = { ...f.file, path: 'other.md' }; f.controller.update();
+  assert.equal(f.controller.marked.size, 0);
+  f.view.file = { ...f.file, stat: { mtime: 20 } };
+  f.controller.update(); assert.equal(f.controller.marked.size, 1);
+  assert.deepEqual(calls, [2, 2]);
+  f.view.file = { ...f.file }; f.view.editor.getValue = () => 'Edited';
+  f.controller.update(); assert.equal(f.controller.marked.size, 0);
+  assert.deepEqual(calls, [2, 2]);
+});
+
+test('following retries when the same view becomes measurable, not on every repaint', t => {
+  const f = controllerFixture(); t.after(() => f.controller.dispose());
+  f.plugin.settings.readingFollow = true;
+  let height = 0;
+  const calls = []; f.view.previewMode.applyScroll = line => calls.push(line);
+  f.view.contentEl.getBoundingClientRect = () => ({ width: 300, height });
+  f.controller.update(); assert.deepEqual(calls, []);
+  height = 480;
+  f.controller.update(true); f.controller.update(true);
+  assert.deepEqual(calls, [2]);
+  f.view.contentEl = {}; f.controller.update();
+  assert.deepEqual(calls, [2, 2]);
+  f.controller.session.followPaused = true; f.view.contentEl = {};
+  f.controller.update(true); assert.deepEqual(calls, [2, 2]);
+});
+
+test('late PDF viewer attachment and replacement of a page retry the pending target only once', t => {
+  const file = { path: 'example.pdf', stat: { mtime: 3 }, extension: 'pdf' };
+  const view = { file, contentEl: {} }, calls = [];
+  const plugin = { settings: { readingHighlight:false, readingFollow:true }, getSourceLeaf: () => ({view}),
+    queue: { items: [{}], currentIndex: 0, status: 'paused' } };
+  const c = new ReadingHighlights(plugin); t.after(() => c.dispose());
+  c.begin(null, ['Test.'], { file, highlightRanges: [[{ kind:'pdf', page:3, rect:[4,100,10,130] }]] }, clean);
+  c.update();
+  let page = { div: { isConnected:true } };
+  view.viewer = { child: { pdfViewer: { getPageView: () => page, scrollPageIntoView: o => calls.push(o.pageNumber) } } };
+  c.update(true); c.update(true); assert.deepEqual(calls, [3]);
+  page = { div: { isConnected:true } };
+  c.update(true); assert.deepEqual(calls, [3,3]);
+  file.stat.mtime++;
+  c.update(true); assert.equal(c.current(true), null);
+});
+
+test('a late tab scroll restoration is corrected only when outside the viewport', t => {
+  const f = controllerFixture(); t.after(() => f.controller.dispose());
+  f.plugin.settings.readingFollow = true;
+  const calls = []; f.view.previewMode.applyScroll = line => calls.push(line);
+  f.view.contentEl.getBoundingClientRect = () => ({ top: 30, bottom: 700, width: 320, height: 670 });
+  let top = 90;
+  f.sections[1].el.getBoundingClientRect = () => ({ top, bottom: top + 30 });
+  f.controller.update(); f.controller.update(true, true);
+  assert.deepEqual(calls,[2]);
+  top = 1100; f.controller.update(true);
+  assert.deepEqual(calls,[2]);
+  f.controller.update(true, true);
+  assert.deepEqual(calls,[2,2]);
+  f.controller.session.followPaused = true;
+  f.controller.update(true, true);
+  assert.deepEqual(calls,[2,2]);
+});
+
+test('delayed layout restore honours manual browsing and does not revive stopped sessions', async t => {
+  const f = controllerFixture(); t.after(() => f.controller.dispose());
+  f.plugin.settings.readingFollow = true;
+  const calls = []; f.view.previewMode.applyScroll = line => calls.push(line);
+  const wait = () => new Promise(resolve => setTimeout(resolve, 310));
+  const original = f.view.editor.getValue;
+  f.view.editor.getValue = () => '';
+  f.controller.update(); f.controller.restoreView(); f.view.editor.getValue = original;
+  await wait(); assert.deepEqual(calls, [2]); assert.equal(f.controller.marked.size, 1);
+  f.controller.session.followPaused = true;
+  f.controller.restoreView(); await wait(); assert.deepEqual(calls, [2]);
+  f.controller.session.followPaused = false; f.controller.restoreView(); f.controller.dispose();
+  await wait(); assert.deepEqual(calls, [2]); assert.equal(f.controller.marked.size, 0);
+});
+
+test('a new HTML renderer can reattach unchanged content, never a different page', t => {
+  const { JSDOM } = require('jsdom');
+  const page = value => {
+    const dom = new JSDOM('<p>' + value + '</p>'); t.after(() => dom.window.close());
+    dom.window.HTMLElement.prototype.getClientRects = () => [{}];
+    return dom.window.document;
+  };
+  const file = { path: 'sample.html', extension:'html', stat:{mtime:1} };
+  const frame = { contentDocument: page('Hello reading.') }, view = { file, mainView: { iframe: frame } };
+  const plugin = { settings:{}, getSourceLeaf: () => ({view}), prepareText:clean, queue: { items:[{}], currentIndex:0, status:'paused' } };
+  const c = new ReadingHighlights(plugin); t.after(() => c.dispose());
+  c.begin('Hello reading.', ['Hello reading.'], { file }, clean); c.update();
+  const old = frame.contentDocument;
+  frame.contentDocument = page('Hello reading.'); c.update();
+  assert.equal(old.querySelector('.note-reader-mobile-speaking'), null);
+  assert.equal(frame.contentDocument.querySelector('.note-reader-mobile-speaking')?.textContent, 'Hello reading.');
+  frame.contentDocument = page('Different content.'); c.update();
+  assert.equal(c.marked.size, 0);
+});
+
 test('PDF overlays use the nested viewer viewport, ignore pointer events via CSS, and are removed on stop', () => {
   const document = { createElement: () => ({ style: {}, children: [], setAttribute() {}, append(child) { child.parent = this; this.children.push(child); }, remove() { this.parent.children = this.parent.children.filter(c => c !== this); }, get ownerDocument() { return document; } }) };
   const div = document.createElement(); div.isConnected = true;

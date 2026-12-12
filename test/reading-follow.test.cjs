@@ -23,3 +23,26 @@ test('source navigation uses Markdown lines, HTML elements and PDF page coordina
  assert.ok(locateReadingTarget({view:{viewer:{child:{pdfViewer:{pdfViewer:viewer}}}},targets:[{kind:'pdf',page:2,rect:[40,500,90,512]}]}));
  assert.equal(result.pageNumber,2);assert.equal(result.destArray[3],512);
 });
+test('an unready preview never falls through to the hidden editor',()=>{
+  const view = {getMode:()=> 'preview', editor:{scrollIntoView:()=>assert.fail('inactive editor')}};
+  assert.equal(locateReadingTarget({view,text:'Sample note.',targets:[{kind:'markdown',from:0}]}),false);
+});
+test('stale touch listeners in a previous copy of the file cannot pause following',t=>{
+  const dom=new JSDOM('<main></main>');t.after(()=>dom.window.close());
+  const root=dom.window.document.querySelector('main'),file={path:'public.md'};
+  let view={file};
+  const controller={plugin:{settings:{readingFollow:true},getSourceLeaf:()=>({view})},session:{file}};
+  const remove=watchReadingBrowse(controller,root,controller.session);
+  view={file};root.dispatchEvent(new dom.window.Event('touchmove'));
+  assert.equal(controller.session.followPaused,undefined);remove();
+});
+test('a pinch or a control gesture is not a reading scroll',t=>{
+  const dom=new JSDOM('<main><button></button></main>');t.after(()=>dom.window.close());
+  const root=dom.window.document.querySelector('main'),file={path:'public.md'},view={file};
+  const controller={plugin:{settings:{readingFollow:true},getSourceLeaf:()=>({view})},session:{file}};
+  const remove=watchReadingBrowse(controller,root,controller.session);
+  const pinch=new dom.window.Event('touchmove');Object.defineProperty(pinch,'touches',{value:[{},{}]});
+  root.dispatchEvent(pinch);root.firstChild.dispatchEvent(new dom.window.Event('touchmove'));
+  assert.equal(controller.session.followPaused,undefined);
+  root.dispatchEvent(new dom.window.Event('touchmove'));assert.equal(controller.session.followPaused,true);remove();
+});

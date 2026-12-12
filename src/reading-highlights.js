@@ -3,14 +3,27 @@
 const { academicOptions } = require('@laginae/note-reader-core');
 const { compact, mapSpeechBlocks, markdownHighlightSource } = require('./highlight-source');
 const { extractHtmlTree, htmlReaderDocument, isHtmlFile } = require('./html-text');
-const { locateReadingTarget, watchReadingBrowse } = require('./reading-follow');
+const { locateReadingTarget, watchReadingBrowse, pdfViewer } = require('./reading-follow');
 const MARK = 'note-reader-mobile-speaking';
 const OVERLAY = 'note-reader-mobile-pdf-highlight';
+
+function htmlSource(doc, options, chunks, clean, expected) {
+  if (!doc?.body) return null;
+  const text = extractHtmlTree(doc.body, null, options).text;
+  if (expected !== undefined && text !== expected) return null;
+  const selector = 'p,h1,h2,h3,h4,h5,h6,li,pre,td,th,blockquote,div';
+  const elements = [...doc.body.querySelectorAll(selector)]
+    .filter(el => !el.closest('nav,footer,form,template,[hidden],[aria-hidden="true"]')
+      && el.getClientRects().length && doc.defaultView.getComputedStyle(el).visibility === 'visible'
+      && !el.querySelector(selector));
+  const blocks = elements.map(element => ({ speech: compact(clean(extractHtmlTree(element, null, options).text)), target: { kind: 'html', element } }));
+  return { kind: 'html', doc, text, options, chunks, clean, ranges: mapSpeechBlocks(blocks, chunks) };
+}
 
 class ReadingHighlights {
   constructor(plugin) { this.plugin = plugin; this.marked = new Set(); this.overlays = []; this.editors = new Set(); this.session = null; }
   begin(raw, chunks, context, clean) {
-    this.clear(); this.session = null;
+    this.dispose();
     const file = context.file;
     if (!file || context.settingsPreview) return;
     const view = this.plugin.getSourceLeaf()?.view;
@@ -19,41 +32,53 @@ class ReadingHighlights {
     if (context.highlightRanges) source = { kind: 'pdf', ranges: context.highlightRanges };
     else if (isHtmlFile(file)) {
       const doc = htmlReaderDocument(view), options = this.plugin.settings.stripMarkdown ? academicOptions(this.plugin.settings) : {};
-      if (!doc?.body) return;
-      const text = extractHtmlTree(doc.body, null, options).text;
-      const elements = [...doc.body.querySelectorAll('p,h1,h2,h3,h4,h5,h6,li,pre,td,th,blockquote,div')]
-        .filter(el => !el.closest('nav,footer,form,template,[hidden],[aria-hidden="true"]')
-          && el.getClientRects().length && doc.defaultView.getComputedStyle(el).visibility === 'visible'
-          && !el.querySelector('p,h1,h2,h3,h4,h5,h6,li,pre,td,th,blockquote,div'));
-      const blocks = elements.map(element => ({ speech: compact(clean(extractHtmlTree(element, null, options).text)), target: { kind: 'html', element } }));
-      source = { kind: 'html', doc, text, options, ranges: mapSpeechBlocks(blocks, chunks) };
+      source = htmlSource(doc, options, chunks, clean);
     } else if (['md', 'markdown'].includes(String(file.extension).toLowerCase()) && typeof raw === 'string') {
       const text = context.sourceText ?? view.editor?.getValue?.();
       source = markdownHighlightSource(raw, chunks.map(c => typeof c === 'string' ? c : c.text), clean, { sourceText: text, sourceOffset: context.sourceOffset });
       this.installEditor();
     }
-    if (source) this.session = { ...source, file, mtime: file.stat?.mtime, view };
+    if (source) this.session = { ...source, file, path: file.path, mtime: file.stat?.mtime, size: file.stat?.size };
   }
   current(includeUnmarked = false) {
     const p = this.plugin, s = this.session, view = p.getSourceLeaf()?.view;
     if (!s || (!includeUnmarked && p.settings.readingHighlight === false) || !p.queue.items.length || ['complete', 'error'].includes(p.queue.status)
-      || (typeof document !== 'undefined' && document.hidden) || view?.file !== s.file
-      || (s.kind !== 'markdown' && s.file.stat?.mtime !== s.mtime)) return null;
+      || (typeof document !== 'undefined' && document.hidden) || !view?.file || view.file.path !== s.path
+      || (s.kind !== 'markdown' && (view.file.stat?.mtime !== s.mtime || view.file.stat?.size !== s.size
+        || (view.file !== s.file && !Number.isFinite(s.mtime))))) return null;
     if (s.kind === 'markdown' && view.editor?.getValue?.() !== s.text) return null;
-    if (s.kind === 'html' && (htmlReaderDocument(view) !== s.doc || s.invalid)) return null;
+    if (s.kind === 'html') {
+      const doc = htmlReaderDocument(view);
+      if (!doc?.body) return null;
+      if (doc !== s.doc) {
+        const next = htmlSource(doc, s.options, s.chunks, s.clean, s.text);
+        if (!next) return null;
+        Object.assign(s, next, { invalid: false });
+      }
+      if (s.invalid) return null;
+    }
+    s.file = view.file;
     return { ...s, view, targets: s.ranges[p.queue.currentIndex] || [] };
   }
-  update(force = false) {
-    try { this.draw(force); } catch { this.clear(); }
+  update(force = false, recheck = false) {
+    try { this.draw(force, recheck); } catch { this.clear(); }
   }
-  draw(force) {
+  draw(force, recheck) {
     const data = this.current(this.plugin.settings.readingFollow === true);
-    if (!data) { this.clear(); return; }
-    const key = `${this.plugin.queue.currentIndex}:${this.plugin.settings.readingHighlight}:${this.plugin.settings.readingFollow}`;
-    if (!force && key === this.key && data.view === this.view) return;
-    const followChanged = key !== this.key || data.view !== this.view;
-    this.clear(); this.key = key; this.view = data.view;
+    if (!data) {
+      if (this.session?.kind === 'html' && htmlReaderDocument(this.plugin.getSourceLeaf()?.view) !== this.session.doc) {
+        this.session.doc = null; this.session.ranges = [];
+      }
+      this.clear(); return;
+    }
     const root = data.kind === 'html' ? data.doc.body : data.view.contentEl;
+    const key = [this.plugin.queue.currentIndex, this.plugin.settings.readingHighlight, this.plugin.settings.readingFollow, data.view.getMode?.()].join(':');
+    const changed = key !== this.key || data.view !== this.view || root !== this.root;
+    if (!force && !changed) return;
+    const previous = changed ? null : this.followAnchor;
+    this.clear(); this.key = key; this.view = data.view; this.root = root;
+    const target = data.targets[0];
+    let rendered;
     const highlighting = this.plugin.settings.readingHighlight !== false;
     if (highlighting && data.kind === 'markdown') {
       if (data.view.getMode?.() === 'preview') {
@@ -63,6 +88,7 @@ class ReadingHighlights {
           if (!section.el?.isConnected || !(to > from)) continue;
           const targets = data.targets.filter(target => target.from < to && target.to > from);
           if (!targets.length) continue;
+          if (targets.includes(target)) rendered = section.el;
           // Do not tint a whole list when only one item is being read.
           if (section.el.querySelector('li')) {
             for (const target of targets) {
@@ -74,16 +100,16 @@ class ReadingHighlights {
         }
       }
       this.refreshEditors();
-    } else if (highlighting && data.kind === 'html') {
+    } else if (data.kind === 'html') {
       if (extractHtmlTree(root, null, data.options).text !== data.text) { this.session.invalid = true; return; }
-      const style = data.doc.createElement('style');
-      style.textContent = `.${MARK}{background-color:rgba(232,182,53,.22)!important;box-shadow:inset 3px 0 rgba(184,137,20,.65)!important}`;
-      data.doc.head?.append(style); this.htmlStyle = style;
-      for (const target of data.targets) if (target.element.isConnected && root.contains(target.element)) this.mark(target.element);
+      if (highlighting) {
+        const style = data.doc.createElement('style');
+        style.textContent = `.${MARK}{background-color:rgba(232,182,53,.22)!important;box-shadow:inset 3px 0 rgba(184,137,20,.65)!important}`;
+        data.doc.head?.append(style); this.htmlStyle = style;
+        for (const target of data.targets) if (target.element.isConnected && root.contains(target.element)) this.mark(target.element);
+      }
     } else if (highlighting) {
-      const child = data.view.viewer?.child || data.view.pdfViewer?.child;
-      const viewer = [child?.pdfViewer?.pdfViewer, child?.pdfViewer, child?.pdfViewerApplication?.pdfViewer]
-        .find(candidate => typeof candidate?.getPageView === 'function');
+      const viewer = pdfViewer(data.view);
       const groups = new Map();
       for (const target of data.targets) {
         const page = viewer?.getPageView?.(target.page - 1);
@@ -108,11 +134,32 @@ class ReadingHighlights {
     }
     const win = root?.ownerDocument?.defaultView;
     this.unwatchBrowse = watchReadingBrowse(this, root, this.session);
-    if (followChanged && this.plugin.settings.readingFollow && !this.session.followPaused) locateReadingTarget(data);
+    if (target && this.plugin.settings.readingFollow && !this.session.followPaused) {
+      // Rebuild marks after DOM changes without repeatedly jumping to the same
+      // passage. A remounted PDF page or editor has a new scroll destination.
+      let anchor;
+      if (target.kind === 'pdf') {
+        anchor = pdfViewer(data.view)?.getPageView(target.page - 1)?.div || root;
+        rendered = this.overlays[0]?.firstElementChild;
+      } else if (target.kind === 'html') anchor = rendered = target.element;
+      else if (data.view.getMode?.() === 'preview') anchor = rendered || data.view.previewMode?.renderer || root;
+      else anchor = data.view.editor?.cm?.scrollDOM || root;
+      const bounds = root?.getBoundingClientRect?.();
+      if (root?.isConnected !== false && (!bounds || (bounds.width > 0 && bounds.height > 0))) {
+        let keep = previous && previous === anchor;
+        if (keep && recheck && bounds) {
+          const rect = rendered?.getBoundingClientRect?.() || (target.kind === 'markdown' && data.view.getMode?.() !== 'preview'
+            && data.view.editor?.cm?.coordsAtPos?.(target.from));
+          keep = rect && rect.bottom > bounds.top && rect.top < bounds.bottom;
+        }
+        if (keep || locateReadingTarget(data)) this.followAnchor = anchor;
+      }
+    }
     if (root && win?.MutationObserver) {
       this.observer = new win.MutationObserver(records => {
         const owned = node => node.nodeType === 1 && (node.classList.contains(OVERLAY) || node.closest(`.${OVERLAY}`));
-        if (records.every(record => record.type === 'childList' && [...record.addedNodes, ...record.removedNodes].every(owned))) return;
+        if (this.overlays.every(el => el.isConnected)
+          && records.every(record => record.type === 'childList' && [...record.addedNodes, ...record.removedNodes].every(owned))) return;
         this.schedule();
       });
       this.observer.observe(root, { childList: true, characterData: true, subtree: true });
@@ -130,6 +177,15 @@ class ReadingHighlights {
     if (this.pending) return;
     this.pending = setTimeout(() => { this.pending = null; this.update(true); }, 80);
   }
+  restoreView() {
+    clearTimeout(this.restoreTimer);
+    const session = this.session;
+    if (!session || (typeof document !== 'undefined' && document.hidden)) return;
+    this.restoreTimer = setTimeout(() => {
+      this.restoreTimer = null;
+      if (this.session === session) this.update(true, true);
+    }, 160);
+  }
   mark(element) { element.classList.add(MARK); this.marked.add(element); }
   clear() {
     this.unwatchBrowse?.(); this.unwatchBrowse = null;
@@ -139,10 +195,10 @@ class ReadingHighlights {
     this.marked.clear();
     for (const overlay of this.overlays) overlay.remove(); this.overlays = [];
     this.htmlStyle?.remove(); this.htmlStyle = null;
-    this.key = null; this.view = null;
+    this.key = null; this.view = null; this.root = null; this.followAnchor = null;
     this.refreshEditors();
   }
-  dispose() { this.session = null; this.clear(); }
+  dispose() { clearTimeout(this.restoreTimer); this.restoreTimer = null; this.session = null; this.clear(); }
   refreshEditors() { for (const editor of this.editors) editor.refresh(); }
   installEditor() {
     if (this.editorInstalled || !this.plugin.registerEditorExtension) return;

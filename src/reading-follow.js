@@ -9,9 +9,11 @@ function locateReadingTarget(data) {
   const target = data?.targets?.[0], view = data?.view;
   if (!target || !view) return false;
   if (target.kind === 'markdown') {
-    const line = data.text.slice(0, target.from).split('\n').length - 1;
-    if (view.getMode?.() === 'preview' && view.previewMode?.applyScroll) view.previewMode.applyScroll(line);
-    else if (view.editor?.scrollIntoView) view.editor.scrollIntoView({ from: { line, ch: 0 }, to: { line, ch: 0 } }, true);
+    const from = view.editor?.offsetToPos?.(target.from) || { line: data.text.slice(0, target.from).split('\n').length - 1, ch: 0 };
+    if (view.getMode?.() === 'preview') {
+      if (!view.previewMode?.applyScroll) return false;
+      view.previewMode.applyScroll(from.line);
+    } else if (view.editor?.scrollIntoView) view.editor.scrollIntoView({ from, to: from }, true);
     else return false;
   } else if (target.kind === 'html') {
     if (!target.element?.isConnected) return false;
@@ -27,8 +29,11 @@ function locateReadingTarget(data) {
 
 function watchReadingBrowse(controller, root, session) {
   if (!controller.plugin.settings.readingFollow || !root?.addEventListener) return () => {};
+  const view = controller.plugin.getSourceLeaf()?.view;
   const pause = event => {
-    if (controller.session !== session || controller.plugin.getSourceLeaf()?.view?.file !== session.file) return;
+    if (controller.session !== session || controller.plugin.getSourceLeaf()?.view !== view || view?.file !== session.file) return;
+    if (event.ctrlKey || event.metaKey || event.altKey || event.touches?.length > 1
+      || event.target?.closest?.('.cozy-mini-panel, button, select, input, textarea')) return;
     if (event.type === 'pointerdown' && event.button !== 1
       && !(event.target?.clientWidth > 0 && event.target.scrollHeight > event.target.clientHeight
         && event.offsetX >= event.target.clientWidth)) return;
@@ -39,4 +44,4 @@ function watchReadingBrowse(controller, root, session) {
   return () => { for (const type of events) root.removeEventListener(type, pause, true); };
 }
 
-module.exports = { locateReadingTarget, watchReadingBrowse };
+module.exports = { locateReadingTarget, watchReadingBrowse, pdfViewer };

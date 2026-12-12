@@ -8,7 +8,7 @@ Read Markdown notes, text-based PDFs and local HTML in Obsidian on your phone or
 
 **Formerly Note and PDF Voice Reader for Mobile.** Same plugin, new name. Your settings and update path remain unchanged; no reinstall is required.
 
-**0.9.2:** PDF formula filtering now shares the desktop fix for numbered multi-line displays. Optional **Playback → Auto-follow reading (experimental)** is off by default: it moves to each new segment, pauses following when you browse manually, and resumes when you return to reading in the mini outline. With saved positions and device audio reuse enabled, online audio can resume within the same verified cached part; otherwise it starts at the saved segment. System speech has no second-accurate resume. No current-release phone/tablet validation is claimed. [Changes and limitations](docs/release-0.9.2.md).
+**0.9.3:** Highlights now recover after you switch files or reopen a paused PDF. With **Playback → Auto-follow reading (experimental)** enabled, the reader rechecks the current passage after the view loads. Manual browsing still pauses following; return to the reading position in the mini outline to resume. Auto-follow and background playback are off by default. [Changes and limitations](docs/release-0.9.3.md) · [PDF filtering and cached resume in 0.9.2](docs/release-0.9.2.md).
 
 ## Quick Demos
 

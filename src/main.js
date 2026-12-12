@@ -408,8 +408,12 @@ class NoteReaderMobilePlugin extends Plugin {
     } });
     this.addCommand({ id: 'stop-reading', name: 'Stop reading', callback: () => this.stopReading() });
     this.addSettingTab(new NoteReaderMobileSettingTab(this.app, this));
-    this.registerEvent(this.app.workspace.on('active-leaf-change', () => this.syncToolbar()));
-    this.registerEvent(this.app.workspace.on('layout-change', () => this.syncToolbar()));
+    for (const event of ['active-leaf-change', 'file-open', 'layout-change']) {
+      this.registerEvent(this.app.workspace.on(event, () => {
+        this.syncToolbar();
+        this.readingHighlights?.restoreView();
+      }));
+    }
     this.registerEvent(this.app.workspace.on('editor-change', (_editor, view) => {
       if (this.selectionSnapshot?.filePath === view?.file?.path) this.selectionSnapshot = null;
       this.readingHighlights?.update();
@@ -446,7 +450,10 @@ class NoteReaderMobilePlugin extends Plugin {
       if (document.hidden && this.queue.items.length && !mayPlayHidden(this.settings)) {
         this.pauseReading();
       }
-      if (!document.hidden) this.renderViews();
+      if (!document.hidden) {
+        this.renderViews();
+        this.readingHighlights?.restoreView();
+      }
     });
     this.registerDomEvent(window, 'pagehide', () => this.pauseReading());
     this.registerDomEvent(document, 'freeze', () => this.pauseReading());
