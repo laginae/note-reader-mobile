@@ -2,10 +2,10 @@
 const { PlaybackTimings, PreparationPool } = require('./preparation-pool');
 const { BackgroundAudioControls, mayPlayHidden } = require('./background-audio');
 const { audioCacheKey, deviceCacheFor, addDeviceCacheSettings, startDeviceCacheMaintenance, newAudioId } = require('./device-audio-cache');
-const { chunkDigest, restorePreparedChunks, audioCheckpoint } = require('./cached-resume');
+const { chunkDigest, restorePreparedChunks, audioCheckpoint, normalizeReadingPositions } = require('./cached-resume');
 const { ELEVENLABS_MODELS } = require('./openrouter-elevenlabs');
 const { getOpenRouterPricing } = require('./openrouter-pricing');
-const { disclosure, renderEngineChoice, renderPreview } = require('./engine-setup');
+const { disclosure, renderEngineChoice, renderPreview, addTechnicalHelp } = require('./engine-setup');
 const { applyTerms, fitSpeechParts, adjacentContext } = require('./speech-options');
 const { addSpeechContextSetting, addSpeechTermsSettings } = require('./speech-options-settings');
 const { registerReadingMenu, syncEditingToolbar, addReadingMenuSettings } = require('./reading-menu');
@@ -30,13 +30,11 @@ const {
   createPlaybackQueueState,
   createReadingAnchor,
   getCurrentPlaybackItem,
-  normalizeReadingPositions,
   parseChunkLimits,
   reducePlaybackQueueState,
   academicOptions,
   splitOpeningAudioParts,
   sliceTextFromReadingPosition,
-  upsertReadingPosition,
 } = require('@laginae/note-reader-core');
 const { sanitizeAcademicTextForSpeech } = require('./speech-text');
 const { createIncrementalSpeechChunker, splitTextForSpeechChunks } = require('./sentence-chunker');
@@ -67,7 +65,11 @@ const { openAiSpeechNotice, REALTIME_VOICES } = require('./openai-speech-policy'
 
 const VIEW_TYPE = 'note-reader-mobile-control';
 const GITHUB_ISSUES_URL = 'https://github.com/laginae/note-reader-mobile/issues';
-const SPEED_PRESETS = [1, 1.25, 1.5, 2];
+const { QUICK_SPEEDS, addSpeedOptions, showSpeed, createSpeedMenu } = require('./playback-speeds');
+const { bindScrub, bufferedEnd, paintBuffer } = require('./timeline-ui');
+const { timeline, invalidateEstimate, progressAt, targetAt, estimateTextSeconds, formatDuration } = require('./playback-estimate');
+const { markPaused, cancelRewind, resumeWithContext, addComfortSettings, buildRhythm, paceParts, waitForGap } = require('./listening-comfort');
+const { recordPreparation, transitionLimit, splitBridge } = require('./adaptive-audio');
 
 const UI = {
   english: {
@@ -243,7 +245,7 @@ const UI = {
     academicTab: '阅读内容',
     rapidStart: '极速起读',
     rapidStartDesc: '首个完整句子为 5–19 字时优先起读，否则使用常规 20/40 字起读门槛。',
-    privacyTab: '隐私与帮助',
+    privacyTab: '隐私帮助',
     mimo: '小米 MiMo TTS',
     byok: '自定义语音 API (BYOK)',
     chunks: '分段长度',
@@ -313,6 +315,10 @@ function getWindowSelectionContext() {
   return { pageNumber: Math.min(start, end), endPageNumber: Math.max(start, end), text };
 }
 
+function clockLabel(value) {
+  return `${Math.floor(value / 60)}:${String(Math.floor(value % 60)).padStart(2, '0')}`;
+}
+
 function createButton(parent, options) {
   const button = parent.createEl('button', {
     cls: options.iconOnly
@@ -355,6 +361,10 @@ class NoteReaderMobileView extends ItemView {
   async onOpen() {
     this.plugin.renderView(this.contentEl);
   }
+
+  async onClose() {
+    this.plugin.playerViews?.get(this.contentEl)?.dragging.dispose();
+  }
 }
 
 class NoteReaderMobilePlugin extends Plugin {
@@ -362,6 +372,7 @@ class NoteReaderMobilePlugin extends Plugin {
     this.onPreferenceConflict = message => new Notice(message, 9000);
     this.settings = normalizeSettings(await loadInitialPreferences(this));
     registerOcr(this);
+    require('./pronunciation').registerPronunciation(this, Modal, Notice);
     startDeviceCacheMaintenance(this);
     registerReadingMenu(this, snapshot => this.runSafely(() => this.startTextSession(snapshot.text, {
       file: snapshot.file, kind: 'markdown', sourceLabel: snapshot.file.basename || snapshot.file.name,
@@ -391,6 +402,8 @@ class NoteReaderMobilePlugin extends Plugin {
     this.addCommand({ id: 'open-reader-panel', name: 'Expand reader panel', callback: () => this.runSafely(() => this.activateView()) });
     this.addCommand({ id: 'close-reader', name: 'Stop and close reader', callback: () => this.runSafely(() => this.closeReader()) });
     this.addCommand({ id: 'read-selection', name: 'Read selected text', callback: () => this.runSafely(() => this.readSelection()) });
+    this.addCommand({ id:'replay-audio-part', name:this.settings.settingsLanguage === 'chinese' ? '重听当前小段' : 'Replay current audio part',
+      checkCallback: checking => this.canReplay() && (checking || this.replayPart()) });
     this.addCommand({ id: 'read-from-selection', name: 'Continue reading from selection', callback: () => this.runSafely(() => this.readFromSelection()) });
     this.addCommand({ id: 'read-file', name: 'Read active note or PDF', callback: () => this.runSafely(() => this.readFile()) });
     this.addCommand({ id: 'pdf-outline', name: 'Open PDF outline', callback: () => this.openPdfOutline() });
@@ -407,7 +420,8 @@ class NoteReaderMobilePlugin extends Plugin {
       }
     } });
     this.addCommand({ id: 'stop-reading', name: 'Stop reading', callback: () => this.stopReading() });
-    this.addSettingTab(new NoteReaderMobileSettingTab(this.app, this));
+    this.readerSettingsTab = new NoteReaderMobileSettingTab(this.app, this);
+    this.addSettingTab(this.readerSettingsTab);
     for (const event of ['active-leaf-change', 'file-open', 'layout-change']) {
       this.registerEvent(this.app.workspace.on(event, () => {
         this.syncToolbar();
@@ -481,13 +495,14 @@ class NoteReaderMobilePlugin extends Plugin {
     this.lastSpeechConfiguration = configuration;
     this.settings.readingPositions = normalizeReadingPositions(this.settings.readingPositions);
     await savePreferences(this, this.settings);
+    this.readerSettingsTab?.refreshOverview?.();
     this.miniOutline?.sync();
     await syncEditingToolbar(this);
   }
 
   speechConfigurationKey() {
     // Reading preferences shape the next prepared text, not the current voice session.
-    const { readingProfile, academicMathMode, academicMathStyle, academicIntervalStyle, academicFunctionStyle, academicTableMode, academicTableRepeatHeaders, academicSkipNotice, ...other } = this.settings;
+    const { resumeRewindSeconds, naturalPauses, readingProfile, academicMathMode, academicMathStyle, academicIntervalStyle, academicFunctionStyle, academicTableMode, academicTableRepeatHeaders, academicSkipNotice, ...other } = this.settings;
     const { miniOutlineMode, miniOutlineSide, miniOutlineHover, miniOutlineDepth, miniOutlineTransparent, miniOutlineDoubleClick, miniOutlineWidth, miniOutlineTitleLines, miniOutlineStartup, miniOutlinePlaybackDisplay, miniOutlineCollapsedStyle, floatingPauseButton, floatingStopButton, floatingSeekButtons, floatingSpeedButtons, floatingRightClickVolume, ocrEnabled, readingHighlight, readingFollow, persistentAudioCache, backgroundAudio, readingContextMenu, readingFloatingToolbar, readingFloatingAction, speed, volume, settingsLanguage, readingPositions, rememberReadingPosition, chunkLimits, stripMarkdown, mathReadingLanguage, pdfSkipHeaders, pdfFootnoteMode, speechTerms, speechTermsEnabled, ...speech } = other;
     return JSON.stringify(speech);
   }
@@ -631,6 +646,10 @@ class NoteReaderMobilePlugin extends Plugin {
     }
     scope.value = this.readingScope || 'file';
     scope.addEventListener('change', () => { this.readingScope = scope.value; this.updateToolbar(); });
+    const sessionInfo = header.createDiv({ cls: 'note-reader-mobile-session' });
+    const follow = createButton(sessionInfo, { icon:'move-vertical', iconOnly:true, label:ui.toolbar,
+      onClick: () => this.runSafely(() => this.toggleReadingFollow()) });
+    const status = sessionInfo.createDiv({ cls: 'note-reader-mobile-dock-status' });
     const outline = createButton(header, { icon: 'list-tree', iconOnly: true, label: ui.pdfOutline, onClick: () => this.toggleMiniOutline() });
     outline.setAttribute('data-cozy-mini-toggle', '');
     const highlight = createButton(header, { icon: 'highlighter', iconOnly: true, label: this.settings.settingsLanguage === 'chinese' ? '高亮朗读段落' : 'Highlight reading passage', onClick: () => this.runSafely(async () => {
@@ -646,21 +665,64 @@ class NoteReaderMobilePlugin extends Plugin {
       else this.runSafely(() => this[({ selection: 'readSelection', from: 'readFromSelection', saved: 'resumeFile', footnotes: 'readFootnotes' })[scope.value] || 'readFile']());
     } });
     const stop = createButton(controls, { icon: 'square', iconOnly: true, label: ui.stop, onClick: () => this.stopReading({ quiet: true }) });
+    play.addClass('cozy-mobile-play');
     const next = createButton(controls, { icon: 'skip-forward', iconOnly: true, label: ui.next, onClick: () => this.moveChunk(1) });
     const timeline = controls.createDiv({ cls: 'note-reader-mobile-dock-timeline' });
     const seek = timeline.createEl('input', { cls: 'note-reader-mobile-range' });
     seek.type = 'range'; seek.min = '0'; seek.max = '1'; seek.step = '0.1';
     seek.setAttr('aria-label', ui.currentAudio);
-    const status = timeline.createDiv({ cls: 'note-reader-mobile-dock-status' });
+    const time = timeline.createDiv({ cls: 'note-reader-mobile-audio-time' });
+    const outcome = root.createDiv({ cls: 'cozy-mobile-outcome' });
+    outcome.setAttr('role', 'status');
     let scrubbing = false;
     seek.addEventListener('input', () => { scrubbing = true; });
     seek.addEventListener('change', () => { this.seekAudioTo(Number(seek.value)); scrubbing = false; this.updateToolbar(); });
     seek.addEventListener('blur', () => { scrubbing = false; this.updateToolbar(); });
     const speed = controls.createEl('select'); speed.setAttr('aria-label', ui.speed);
-    for (const value of SPEED_PRESETS) { const option = speed.createEl('option', { text: `${value}x` }); option.value = String(value); }
+    addSpeedOptions(speed);
     speed.addEventListener('change', () => this.runSafely(() => this.setPlaybackSpeed(Number(speed.value))));
-    this.dock = { root, host, header, outline, highlight, language: this.settings.settingsLanguage, scope, play, stop, previous, next, seek, speed, status, isScrubbing: () => scrubbing };
+    this.dock = { root, host, header, outline, highlight, language: this.settings.settingsLanguage, scope, play, stop, previous, next, seek, speed, status, sessionInfo, follow, time, timeline, outcome, isScrubbing: () => scrubbing };
     this.updateToolbar();
+  }
+
+  followSession() {
+    const s = this.readingHighlights?.session;
+    if (!s || !this.queue.items.length || ['complete', 'error'].includes(this.queue.status)) return null;
+    return this.getSourceLeaf()?.view?.file === s.file ? s : null;
+  }
+
+  async toggleReadingFollow() {
+    const session = this.followSession();
+    if (!session) return;
+    const resume = this.settings.readingFollow && session.followPaused;
+    if (!resume) this.settings.readingFollow = !this.settings.readingFollow;
+    session.followPaused = false;
+    this.readingHighlights.update(true, true);
+    this.updateFollowControls();
+    if (!resume) await this.saveSettings();
+  }
+
+  updateFollowControls() {
+    this.paintFollowButton(this.dock?.follow);
+    for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE)) this.paintFollowButton(this.playerViews?.get(leaf.view?.contentEl)?.follow);
+  }
+
+  paintFollowButton(button) {
+    if (!button) return;
+    const session = this.followSession(), zh = this.settings.settingsLanguage === 'chinese';
+    button.hidden = !session;
+    if (!session) return;
+    const enabled = this.settings.readingFollow, paused = enabled && session?.followPaused;
+    const label = paused ? (zh ? '跟随已暂停，点击恢复' : 'Following paused: tap to resume')
+      : enabled ? (zh ? '自动跟随已开启，点击关闭' : 'Auto-follow on: tap to turn off')
+        : (zh ? '开启自动跟随（实验性）' : 'Enable auto-follow (experimental)');
+    if (button.followLabel === label) return;
+    button.followLabel = label;
+    setIcon(button.firstElementChild, paused ? 'circle-pause' : 'move-vertical');
+    button.setAttr('aria-pressed', String(enabled && !paused));
+    button.removeAttribute?.('title');
+    button.setAttr('aria-label', label);
+    button.toggleClass('is-paused', !!paused);
   }
 
   updateToolbar() {
@@ -681,6 +743,10 @@ class NoteReaderMobilePlugin extends Plugin {
     if (refs.icon !== icon) { setIcon(refs.play.firstElementChild, icon); refs.icon = icon; }
     refs.play.setAttr('aria-label', label); refs.play.setAttr('title', label);
     refs.scope.disabled = !!active || this.phaseOverride === 'extracting';
+    refs.sessionInfo.hidden = !refs.scope.disabled;
+    refs.scope.hidden = refs.scope.disabled;
+    refs.header.toggleClass('has-session', !refs.sessionInfo.hidden);
+    this.paintFollowButton(refs.follow);
     refs.play.disabled = this.phaseOverride === 'extracting';
     refs.stop.disabled = !this.queue.items.length && this.phaseOverride !== 'extracting';
     refs.previous.disabled = this.queue.currentIndex <= 0;
@@ -690,12 +756,22 @@ class NoteReaderMobilePlugin extends Plugin {
       refs.seek.max = String(this.canSeekAudio() ? this.activeAudio.duration : 1);
       refs.seek.value = String(this.canSeekAudio() ? this.activeAudio.currentTime : 0);
     }
-    refs.speed.value = String(this.settings.speed);
+    showSpeed(refs.speed, this.settings.speed);
+    refs.timeline.hidden = this.settings.speechEngine === 'system' || !active;
+    const clock = this.canSeekAudio() ? clockLabel(this.activeAudio.currentTime) + ' / ' + clockLabel(this.activeAudio.duration) : '';
+    if (refs.time.textContent !== clock) refs.time.textContent = clock;
     const phase = this.pauseRequested ? 'paused' : this.phaseOverride || this.queue.status;
     const path = getCurrentPlaybackItem(this.queue)?.metadata?.filePath;
     const filename = path ? path.split('/').pop() : '';
-    refs.status.textContent = `${ui[phase] || ui.idle} · ${ui.progress(Math.max(0, this.queue.currentIndex + 1), this.queue.items.length)}`;
-    if (filename && path !== this.getSourceLeaf()?.view.file?.path) refs.status.textContent = `${filename} · ${refs.status.textContent}`;
+    const state = ui[phase] || ui.idle;
+    const outcome = phase === 'error' ? this.statusDetail || state : phase === 'complete' ? state : '';
+    if (refs.outcome.textContent !== outcome) refs.outcome.textContent = outcome;
+    refs.outcome.hidden = !outcome;
+    refs.outcome.toggleClass('is-error', phase === 'error');
+    const detail = filename && path !== this.getSourceLeaf()?.view.file?.path ? filename
+      : active ? ui.progress(Math.max(0, this.queue.currentIndex + 1), this.queue.items.length) : '';
+    const message = [state, detail].filter(Boolean).join('\n');
+    if (refs.status.textContent !== message) refs.status.textContent = message;
     refs.status.setAttr('title', this.statusDetail || refs.status.textContent);
   }
 
@@ -719,6 +795,7 @@ class NoteReaderMobilePlugin extends Plugin {
       this.updatePlayer(existing);
       return;
     }
+    existing?.dragging.dispose();
     containerEl.empty();
     containerEl.addClass('note-reader-mobile-root');
     const header = containerEl.createDiv({ cls: 'note-reader-mobile-panel-header' });
@@ -734,33 +811,35 @@ class NoteReaderMobilePlugin extends Plugin {
     });
     const sourceEl = status.createDiv({ cls: 'note-reader-mobile-source', text: this.sourceLabel });
 
-    const navigation = containerEl.createDiv({ cls: 'note-reader-mobile-navigation' });
-    const previous = createButton(navigation, {
-      disabled: this.queue.currentIndex <= 0,
-      icon: 'skip-back',
-      iconOnly: true,
-      label: ui.previous,
-      onClick: () => this.moveChunk(-1),
-    });
+    const navigation = status.createDiv({ cls: 'note-reader-mobile-navigation' });
+    const follow = createButton(navigation, { icon:'move-vertical', iconOnly:true, label:ui.toolbar,
+      onClick: () => this.runSafely(() => this.toggleReadingFollow()) });
     const current = this.queue.currentIndex >= 0 ? this.queue.currentIndex + 1 : 0;
     const progress = navigation.createDiv({
       cls: 'note-reader-mobile-progress',
       text: ui.progress(current, this.queue.items.length),
     });
-    const next = createButton(navigation, {
-      disabled: this.queue.currentIndex < 0 || this.queue.currentIndex >= this.queue.items.length - 1,
-      icon: 'skip-forward',
-      iconOnly: true,
-      label: ui.next,
-      onClick: () => this.moveChunk(1),
-    });
+    const stop = createButton(navigation, { icon: 'square', iconOnly: true, label: ui.stop, onClick: () => this.stopReading() });
 
+    const overall = containerEl.createDiv({cls:'cozy-mobile-overall'});
+    const totalSeek = overall.createEl('input');
+    totalSeek.type = 'range'; totalSeek.min = '0'; totalSeek.max = '1000'; totalSeek.step = '1';
+    totalSeek.setAttr('aria-label', this.settings.settingsLanguage === 'chinese' ? '全文进度' : 'Overall progress');
+    const totalTime = overall.createSpan();
+    const dragging = bindScrub(totalSeek, {
+      session: () => this.sessionTimeline(), rate: () => this.settings.speed, chinese: () => this.settings.settingsLanguage === 'chinese',
+      commit: (ratio, snapshot) => this.seekOverall(ratio, snapshot), release: () => this.renderViews(),
+    });
     const transport = containerEl.createDiv({ cls: 'note-reader-mobile-transport' });
+    const previous = createButton(transport, { icon: 'skip-back', iconOnly:true, label:ui.previous, onClick:()=>this.moveChunk(-1) });
     const back = createButton(transport, { icon: 'rotate-ccw', iconOnly: true, label: ui.seekBack, onClick: () => this.seekAudioBy(-5) });
     const pause = createButton(transport, { icon: 'pause', iconOnly: true, label: ui.pause, onClick: () => this.togglePause() });
-    const stop = createButton(transport, { icon: 'square', iconOnly: true, label: ui.stop, onClick: () => this.stopReading() });
+    pause.addClass('cozy-mobile-play');
     const forward = createButton(transport, { icon: 'rotate-cw', iconOnly: true, label: ui.seekForward, onClick: () => this.seekAudioBy(5) });
+    const next = createButton(transport, { icon: 'skip-forward', iconOnly:true, label:ui.next, onClick:()=>this.moveChunk(1) });
+    back.addClass('cozy-mobile-seek'); forward.addClass('cozy-mobile-seek');
     const audioSection = containerEl.createDiv({ cls: 'note-reader-mobile-section' });
+    audioSection.addClass('cozy-mobile-seek-line');
     const time = audioSection.createDiv({ cls: 'note-reader-mobile-section-label' });
     const seek = audioSection.createEl('input', { cls: 'note-reader-mobile-range' });
     seek.type = 'range'; seek.min = '0'; seek.max = '1'; seek.step = '0.1';
@@ -771,26 +850,35 @@ class NoteReaderMobilePlugin extends Plugin {
     seek.addEventListener('blur', () => { scrubbing = false; this.renderViews(); });
 
     const speedSection = containerEl.createDiv({ cls: 'note-reader-mobile-section' });
-    const speedLabel = speedSection.createDiv({ cls: 'note-reader-mobile-section-label' });
-    const speeds = speedSection.createDiv({ cls: 'note-reader-mobile-segmented' });
+    const speeds = speedSection.createDiv({ cls: 'cozy-rate-options' });
+    speeds.setAttr('role','group'); speeds.setAttr('aria-label', ui.speed);
     const speedButtons = [];
-    for (const speed of SPEED_PRESETS) {
+    for (const speed of QUICK_SPEEDS) {
       const button = speeds.createEl('button', { text: `${speed}x` });
       button.type = 'button';
       button.toggleClass('is-active', this.settings.speed === speed);
       button.addEventListener('click', () => this.runSafely(() => this.setPlaybackSpeed(speed)));
       speedButtons.push([speed, button]);
     }
+    const showRate = createSpeedMenu(speeds, this.settings.settingsLanguage === 'chinese' ? '更多倍速' : 'More speeds',
+      setIcon, speed => this.runSafely(() => this.setPlaybackSpeed(speed)));
     const systemNote = speedSection.createDiv({ cls: 'note-reader-mobile-section-label', text: ui.systemControls });
-    const volumeSection = containerEl.createDiv({ cls: 'note-reader-mobile-section' });
-    const volumeLabel = volumeSection.createDiv({ cls: 'note-reader-mobile-section-label' });
+    const volumeSection = containerEl.createDiv({ cls: 'cozy-volume-line' });
+    const volumeIcon = volumeSection.createSpan();
     const volume = volumeSection.createEl('input', { cls: 'note-reader-mobile-range' });
+    const volumeLabel = volumeSection.createSpan();
     volume.type = 'range'; volume.min = '0'; volume.max = '1'; volume.step = '0.01';
     volume.setAttr('aria-label', ui.volume);
     volume.addEventListener('input', () => this.applyVolume(Number(volume.value)));
     volume.addEventListener('change', () => this.runSafely(() => this.saveSettings()));
 
-    const commands = containerEl.createDiv({ cls: 'note-reader-mobile-command-grid' });
+    const actions = containerEl.createEl('details', { cls: 'cozy-mobile-actions' });
+    actions.createEl('summary', { text: this.settings.settingsLanguage === 'chinese' ? '朗读、目录与导出' : 'Reading, outline and export' });
+    const commands = actions.createDiv({ cls: 'note-reader-mobile-command-grid' });
+    const replay = createButton(commands, { icon:'repeat-1', label:this.settings.settingsLanguage === 'chinese' ? '重听当前小段' : 'Replay current audio part',
+      onClick: () => this.replayPart() });
+    createButton(commands, { icon:'book-a', label:this.settings.settingsLanguage === 'chinese' ? '设置选区读音' : 'Set pronunciation',
+      onClick: () => this.editPronunciation(this.getSelectedText()) });
     createButton(commands, { icon: 'text-select', label: ui.readSelection, onClick: () => this.runSafely(() => this.readSelection()) });
     createButton(commands, { icon: 'list-start', label: ui.readFromSelection, onClick: () => this.runSafely(() => this.readFromSelection()) });
     createButton(commands, { icon: 'file-audio', label: ui.readFile, onClick: () => this.runSafely(() => this.readFile()) });
@@ -800,7 +888,8 @@ class NoteReaderMobilePlugin extends Plugin {
     const footnotes = createButton(commands, { icon: 'text-quote', label: ui.readFootnotes, onClick: () => this.runSafely(() => this.readFootnotes()) });
     const exportAudio = createButton(commands, { icon: 'download', label: ui.exportAudio, onClick: () => this.openAudioExport() });
     const text = containerEl.createEl('p', { cls: 'note-reader-mobile-current-text' });
-    const refs = { language: this.settings.settingsLanguage, ui, phaseEl, sourceEl, previous, next, progress, back, forward, pause, stop, seek, time, speedLabel, speedButtons, systemNote, volumeLabel, volume, outline, footnotes, exportAudio, text, isScrubbing: () => scrubbing };
+    const refs = { language: this.settings.settingsLanguage, ui, phaseEl, sourceEl, navigation, transport, follow, previous, next, progress, back, forward, pause, stop, seek, time, audioSection, showRate, speedButtons, systemNote, volumeLabel, volumeIcon, volume, actions, outline, footnotes, exportAudio, text, isScrubbing: () => scrubbing };
+    Object.assign(refs,{ overall, totalSeek, totalTime, dragging, replay });
     this.playerViews.set(containerEl, refs);
     this.updatePlayer(refs);
   }
@@ -814,10 +903,23 @@ class NoteReaderMobilePlugin extends Plugin {
     refs.phaseEl.textContent = this.pauseRequested ? (this.playbackBlocked ? ui.audioBlocked : ui.paused) : this.statusDetail || ui[phase] || ui.idle;
     refs.phaseEl.className = `note-reader-mobile-phase is-${phase}`;
     refs.sourceEl.textContent = this.sourceLabel;
+    refs.sourceEl.hidden = !this.sourceLabel;
     refs.previous.disabled = this.queue.currentIndex <= 0;
     refs.next.disabled = this.queue.currentIndex < 0 || this.queue.currentIndex >= this.queue.items.length - 1;
     refs.progress.textContent = ui.progress(Math.max(0, this.queue.currentIndex + 1), this.queue.items.length);
     refs.pause.disabled = !this.queue.items.length || ['complete', 'error'].includes(this.queue.status);
+    if (refs.idle !== refs.pause.disabled) {
+      refs.idle = refs.pause.disabled;
+      refs.actions.open = refs.idle;
+      refs.actions.toggleClass('is-idle', refs.idle);
+      refs.transport.hidden = refs.idle;
+    }
+    refs.navigation.hidden = refs.idle && this.phaseOverride !== 'extracting';
+    refs.replay.hidden = !this.canReplay();
+    refs.overall.hidden = refs.idle;
+    refs.totalSeek.disabled = refs.idle;
+    if (!refs.dragging() && !refs.idle) this.paintTimeline(refs);
+    this.paintFollowButton(refs.follow);
     const pauseLabel = this.pauseRequested ? ui.resume : ui.pause;
     refs.pause.setAttr('aria-label', pauseLabel); refs.pause.setAttr('title', pauseLabel);
     if (refs.pauseIcon !== this.pauseRequested) {
@@ -831,13 +933,19 @@ class NoteReaderMobilePlugin extends Plugin {
     refs.forward.setAttr('title', this.settings.speechEngine === 'system' ? ui.seekUnavailable : ui.seekForward);
     const duration = canSeek ? this.activeAudio.duration : 0;
     const position = canSeek ? this.activeAudio.currentTime : 0;
-    const clock = (value) => `${Math.floor(value / 60)}:${String(Math.floor(value % 60)).padStart(2, '0')}`;
-    refs.time.textContent = `${ui.currentAudio} ${clock(position)} / ${clock(duration)}`;
+    refs.audioSection.hidden = !canSeek;
+    refs.time.textContent = `${clockLabel(position)} / ${clockLabel(duration)}`;
     if (!refs.isScrubbing()) { refs.seek.max = String(duration || 1); refs.seek.value = String(position); }
-    refs.speedLabel.textContent = `${ui.speed} ${this.settings.speed}x`;
-    refs.speedButtons.forEach(([speed, button]) => { button.toggleClass('is-active', speed === this.settings.speed); button.setAttr('aria-pressed', String(speed === this.settings.speed)); });
+    if (refs.rate !== this.settings.speed) {
+      refs.rate = this.settings.speed;
+      refs.showRate(refs.rate);
+      refs.speedButtons.forEach(([speed, button]) => { button.toggleClass('is-active', speed === refs.rate); button.setAttr('aria-pressed', String(speed === refs.rate)); });
+    }
     refs.systemNote.hidden = this.settings.speechEngine !== 'system';
-    refs.volumeLabel.textContent = `${ui.volume} ${Math.round((this.settings.volume ?? 1) * 100)}%`;
+    const volume = Math.round((this.settings.volume ?? 1) * 100);
+    const icon = volume === 0 ? 'volume-x' : volume < 50 ? 'volume-1' : 'volume-2';
+    if (refs.volumeIconName !== icon) { setIcon(refs.volumeIcon, icon); refs.volumeIconName = icon; }
+    refs.volumeLabel.textContent = volume + '%';
     refs.volume.value = String(this.settings.volume ?? 1);
     const text = getCurrentPlaybackItem(this.queue)?.text || '';
     if (refs.text.textContent !== text) refs.text.textContent = text;
@@ -850,6 +958,68 @@ class NoteReaderMobilePlugin extends Plugin {
     this.renderViews();
     if (options.announce) this.showPlaybackRateNotice(this.settings.speed);
     await this.saveSettings();
+  }
+
+  sessionTimeline() {
+    const items = this.queue.items;
+    if (!items.length || ['complete','error'].includes(this.queue.status)) return null;
+    if (this.listening?.items !== items) {
+      this.listening = { items, chunks:items.map(i=>i.text), segmentOnly:this.settings.speechEngine === 'system',
+        audioParts:{}, audioDurations:{}, partDurations:{},
+        chunkPageNumbers:items.map(i => i.metadata?.kind === 'pdf' ? i.metadata.pageNumber : null) };
+    }
+    return this.listening;
+  }
+
+  partTiming(index) {
+    const s = this.sessionTimeline();
+    const parts = s.audioParts[index] || [s.chunks[index]];
+    const durations = parts.map((text,i) => s.partDurations[index + ':' + i] || Math.max(.1,estimateTextSeconds(text)));
+    return { durations, total:durations.reduce((a,b)=>a+b,0) };
+  }
+
+  paintTimeline(refs) {
+    const s = this.sessionTimeline(), index = this.queue.currentIndex;
+    if (!s || index < 0) return;
+    const part = this.playingPartIndex || 0;
+    const {durations,total} = this.partTiming(index);
+    const passed = durations.slice(0,part).reduce((a,b)=>a+b,0) + (this.activeAudio?.currentTime || 0);
+    const fraction = s.segmentOnly ? s.systemProgress || 0 : this.pendingSeek?.fraction ?? Math.min(1, passed / total);
+    const ratio = progressAt(s,index,fraction);
+    refs.totalSeek.value = String(Math.round(ratio * 1000));
+    const remaining = formatDuration((1-ratio) * timeline(s).at(-1) / this.settings.speed);
+    refs.totalTime.textContent = (this.settings.settingsLanguage === 'chinese' ? '剩余约 ' : 'Left ~') + remaining;
+    paintBuffer(refs.totalSeek,bufferedEnd(s,index,part,(i,p) =>
+      (i===index && p===part && !!this.activeAudio) || this.preparationPool?.state(this.onlinePlans?.get(i)?.[p]?.key)==='ready'));
+  }
+
+  seekOverall(ratio, snapshot) {
+    const active = this.sessionTimeline();
+    if (!active) return;
+    const target = targetAt(snapshot || timeline(active),ratio);
+    if (!target || !this.queue.items[target.index]) return;
+    const { index, fraction } = target;
+    if (this.settings.speechEngine === 'system') { this.selectChunk(index); return; }
+    this.onlinePlan(index);
+    const { durations, total } = this.partTiming(index);
+    let time = fraction * total, part = 0;
+    while (part + 1 < durations.length && time >= durations[part]) time -= durations[part++];
+    const partFraction = Math.min(1, Math.max(0,time / durations[part]));
+    if (this.queue.currentIndex === index && (this.playingPartIndex || 0) === part && this.canSeekAudio()) {
+      this.seekAudioTo(partFraction * this.activeAudio.duration); return;
+    }
+    this.selectChunk(index,{ index, part, fraction, partFraction });
+  }
+
+  canReplay() {
+    return this.canSeekAudio() || (this.settings.speechEngine==='system' && !!this.activeUtterance);
+  }
+
+  replayPart() {
+    if (!this.canReplay()) return false;
+    if (this.settings.speechEngine === 'system') this.selectChunk(this.queue.currentIndex);
+    else this.seekAudioTo(0);
+    return true;
   }
 
   showPlaybackRateNotice(value) {
@@ -887,6 +1057,7 @@ class NoteReaderMobilePlugin extends Plugin {
 
   seekAudioTo(value) {
     if (!this.canSeekAudio() || !Number.isFinite(value)) return false;
+    cancelRewind(this.activeAudio);
     this.activeAudio.currentTime = Math.max(0, Math.min(this.activeAudio.duration, value));
     this.renderViews();
     return true;
@@ -1381,6 +1552,26 @@ class NoteReaderMobilePlugin extends Plugin {
       this.readingHighlights.begin(context.highlightRaw, chunks, context, value => this.prepareText(value));
     } catch { this.readingHighlights?.dispose(); }
     this.resetPreparation(true);
+    const captured = this.readingHighlights?.session;
+    if (context.kind === 'pdf' && context.file && this.pdfOutlineCache?.path === context.file.path
+      && this.isOutlineCurrent(context.file, this.pdfOutlineCache.key)) this.sessionTimeline().pdfOutline = this.pdfOutlineCache.data;
+    if (captured?.kind === 'markdown' && captured.blocks?.length) {
+      const s = this.sessionTimeline();
+      const { compact } = require('./highlight-source');
+      const blocks = captured.blocks.filter(b=>b.speech).map(b => ({ speech:b.speech, text:captured.text.slice(b.target.from,b.target.to) }));
+      if (this.sessionSpeechSettings.naturalPauses) s.rhythm = buildRhythm(s.chunks, blocks);
+      let offset = 0;
+      for (const b of blocks) {
+        b.start=offset; offset+=b.speech.length;
+        if (/^\s*#{1,6}\s/.test(b.text)) b.kind='heading';
+      }
+      if (blocks.map(b=>b.speech).join('') === s.chunks.map(compact).join('')) {
+        offset = 0;
+        s.markdownSource = { mappingValid:true, blocks, ranges:s.chunks.map(text => {
+          const start = offset; offset += compact(text).length; return {start,end:offset};
+        }) };
+      }
+    }
     this.resumeCheckpoint = context.resumeCheckpoint || null;
     this.playbackTimings.begin('sessionToPlaying');
     this.sourceLabel = context.sourceLabel || '';
@@ -1442,6 +1633,8 @@ class NoteReaderMobilePlugin extends Plugin {
           return 'complete';
         }
         this.queue = reducePlaybackQueueState(this.queue, { type: 'next' });
+        this.playingPartIndex = 0;
+        if (this.listening) this.listening.systemProgress = 0;
       } catch (error) {
         if (sessionId === this.sessionId && runId === this.runId) {
           this.fail(error);
@@ -1461,7 +1654,27 @@ class NoteReaderMobilePlugin extends Plugin {
       return Promise.reject(new Error('System speech is unavailable on this device. Choose an online engine.'));
     }
     const synthesis = window.speechSynthesis;
-    const utterance = new SpeechSynthesisUtterance(applyTerms(text, this.sessionSpeechSettings || this.settings));
+    const speech = this.sessionSpeechSettings || this.settings;
+    const part = {source:text,text:applyTerms(text,speech)};
+    if (speech.naturalPauses && !this.previewOwner) paceParts([part],this.sessionTimeline()?.rhythm?.[this.queue.currentIndex],Infinity);
+    const gap = waitForGap(this, this.gapUntil);
+    this.gapUntil = 0;
+    if (gap) {
+      await gap; await this.waitUntilResumed(sessionId,runId);
+      if (sessionId !== this.sessionId || runId !== this.runId) return 'cancelled';
+    }
+    const utterance = new SpeechSynthesisUtterance(part.text);
+    let lastBoundary = -Infinity;
+    utterance.onboundary = event => {
+      if (sessionId !== this.sessionId || runId !== this.runId || utterance !== this.activeUtterance
+        || this.pauseRequested || !Number.isInteger(event.charIndex) || event.charIndex < 0 || event.charIndex >= part.text.length) return;
+      const session = this.sessionTimeline();
+      if (!session || !session.segmentOnly) return;
+      session.systemProgress = event.charIndex / part.text.length;
+      if (Date.now() - lastBoundary < 250) return;
+      lastBoundary = Date.now();
+      this.renderViews();
+    };
     utterance.rate = this.settings.speed;
     utterance.volume = this.settings.volume ?? 1;
     const voice = synthesis.getVoices().find((entry) => entry.voiceURI === this.settings.systemVoiceUri);
@@ -1491,6 +1704,7 @@ class NoteReaderMobilePlugin extends Plugin {
       };
       this.activePlaybackSettle = (outcome = 'cancelled') => settle(outcome);
       utterance.onend = () => {
+        if (part.gap && sessionId === this.sessionId && runId === this.runId) this.gapUntil = Date.now() + part.gap;
         if (sessionId === this.sessionId && runId === this.runId) this.playbackTimings.ended();
         settle('ended');
       };
@@ -1507,6 +1721,10 @@ class NoteReaderMobilePlugin extends Plugin {
   }
 
   resetPreparation(completeExtraction = false) {
+    this.listening = null;
+    this.playingPartIndex = 0;
+    this.pendingSeek = null;
+    this.preparationCosts = [];
     this.playbackTimings ||= new PlaybackTimings();
     this.preparationPool ||= new PreparationPool({ timings: this.playbackTimings });
     this.preparationPool.clear();
@@ -1525,8 +1743,24 @@ class NoteReaderMobilePlugin extends Plugin {
     const settings = this.sessionSpeechSettings || this.settings;
     const opening = applyTerms(text, settings) === text ? splitOpeningAudioParts(text, settings.rapidStart === true) : [text];
     const cap = settings.speechEngine === 'mimo' || (settings.speechEngine === 'byok' && settings.byokProfile?.provider === 'openai-realtime') ? 200 : 800;
+    // Only split the tail of a future plan, and never increase the prefetch count.
+    let bridge;
+    const restoring = index === 0 && this.resumeCheckpoint;
+    if ((restoring || this.settings.onlinePrefetch) && opening.length > 1 && !this.previewOwner) {
+      const seconds = estimateTextSeconds(opening.at(-2)) / this.settings.speed;
+      const limit = restoring ? restoring.bridge : transitionLimit(this.preparationCosts, this.settings.speed, seconds);
+      if (limit) {
+        const tail = splitBridge(opening.pop(), limit);
+        if (tail.length > 1) bridge = limit;
+        opening.push(...tail);
+      }
+    }
     const parts = opening.flatMap(value => fitSpeechParts(value, settings, cap));
+    const s = this.sessionTimeline();
+    if (s) s.audioParts[index] = parts.map(p=>p.source);
+    if (settings.naturalPauses && !this.previewOwner) paceParts(parts,s?.rhythm?.[index],cap);
     const plan = parts.map((part, partIndex) => ({ text: part.text, key: `${this.sessionId}:${index}:${partIndex}`,
+      gap:part.gap, bridge,
       context: adjacentContext(parts.map(entry => entry.source), partIndex,
         this.queue.items[index - 1]?.text || '', this.queue.items[index + 1]?.text || '') }));
     this.onlinePlans.set(index, plan);
@@ -1545,7 +1779,13 @@ class NoteReaderMobilePlugin extends Plugin {
     return pool.get(part.key, async () => {
       const settings = currentSettings();
       const context = { ...part.context, isCurrent: () => sessionId === this.sessionId };
-      if (!settings.persistentAudioCache) return synthesizeOnlineChunk(part.text, settings, this.app, undefined, currentSettings, context);
+      const generate = async () => {
+        const started = this.playbackTimings.now();
+        const result = await synthesizeOnlineChunk(part.text, settings, this.app, undefined, currentSettings, context);
+        if (sessionId === this.sessionId) recordPreparation(this.preparationCosts ||= [], this.playbackTimings.now() - started, part.text.length);
+        return result;
+      };
+      if (!settings.persistentAudioCache) return generate();
       const signature = onlineConfiguration(settings);
       const prefix = settings.speechEngine === 'remote-cosyvoice' ? 'remote' : settings.speechEngine === 'openrouter' ? 'openRouter' : settings.speechEngine;
       const allowed = settings.speechEngine === 'byok' ? hasByokConsent(settings.byokProfile) : settings[prefix + 'Consent'] === true;
@@ -1557,7 +1797,7 @@ class NoteReaderMobilePlugin extends Plugin {
       if (sessionId !== this.sessionId || signature !== onlineConfiguration(currentSettings())) throw new Error('Speech configuration changed.');
       if (cached) { this.playbackTimings.count('deviceCacheHit'); return cached; }
       this.playbackTimings.count('deviceCacheMiss');
-      const audio = await synthesizeOnlineChunk(part.text, settings, this.app, undefined, currentSettings, context);
+      const audio = await generate();
       if (sessionId === this.sessionId) {
         audio.audioId = newAudioId();
         void cache.put(key, audio, token);
@@ -1584,6 +1824,7 @@ class NoteReaderMobilePlugin extends Plugin {
   async playOnlineParts(text, sessionId, runId) {
     const index = this.queue.currentIndex;
     const plan = this.onlinePlan(index, text);
+    const seek = this.pendingSeek?.index === index ? this.pendingSeek : null;
     const checkpoint = index === 0 ? this.resumeCheckpoint : null;
     const cache = checkpoint && this.settings.persistentAudioCache ? deviceCacheFor(this) : null, generation = cache?.token();
     let resumed = null;
@@ -1599,6 +1840,7 @@ class NoteReaderMobilePlugin extends Plugin {
     if (sessionId !== this.sessionId || runId !== this.runId) return 'cancelled';
     this.resumeCheckpoint = null;
     for (const [partIndex, part] of plan.entries()) {
+      if (seek && partIndex < seek.part) continue;
       if (resumed && partIndex < checkpoint.partIndex) continue;
       await this.waitUntilResumed(sessionId, runId);
       if (sessionId !== this.sessionId || runId !== this.runId) return 'cancelled';
@@ -1617,6 +1859,7 @@ class NoteReaderMobilePlugin extends Plugin {
         return this.playOnlineParts(text, sessionId, runId);
       }
       if (outcome !== 'ended' || sessionId !== this.sessionId || runId !== this.runId) return 'cancelled';
+      if (part.gap) this.gapUntil = Date.now() + part.gap;
     }
     return 'ended';
   }
@@ -1636,6 +1879,9 @@ class NoteReaderMobilePlugin extends Plugin {
       return 'cancelled';
     }
     this.playbackTimings.record('foregroundWait', this.playbackTimings.now() - waitStarted);
+    const gap = waitForGap(this, this.gapUntil);
+    this.gapUntil = 0;
+    if (gap) await gap;
     await this.waitUntilResumed(sessionId, runId);
     if (sessionId !== this.sessionId || runId !== this.runId) {
       return 'cancelled';
@@ -1650,7 +1896,9 @@ class NoteReaderMobilePlugin extends Plugin {
     const url = URL.createObjectURL(blob);
     const audio = new Audio(url);
     audio.noteReaderItem = item;
-    audio.noteReaderCheckpoint = { audioId: audioData.audioId, digest, length: item.text.length, partIndex: this.playingPartIndex || 0 };
+    const index = this.queue.currentIndex, part = this.playingPartIndex || 0;
+    audio.noteReaderCheckpoint = { audioId: audioData.audioId, digest, length: item.text.length, partIndex: part,
+      bridge: this.onlinePlans?.get(index)?.[part]?.bridge };
     const loadingStarted = this.playbackTimings.now();
     let measuredPlaying = false;
     audio.onplaying = () => {
@@ -1669,8 +1917,17 @@ class NoteReaderMobilePlugin extends Plugin {
         void this.rememberPosition(item).catch(() => {});
       }
     };
-    audio.ondurationchange = () => this.renderViews();
+    const recordDuration = () => {
+      if (this.activeAudio !== audio || !Number.isFinite(audio.duration) || !(audio.duration > 0)) return;
+      const s = this.sessionTimeline();
+      if (!s || s.partDurations[index+':'+part] === audio.duration) return;
+      s.partDurations[index+':'+part] = audio.duration;
+      s.audioDurations[index] = this.partTiming(index).total;
+      invalidateEstimate(s,index);
+    };
+    audio.ondurationchange = () => { recordDuration();this.renderViews(); };
     this.activeAudio = audio;
+    recordDuration();
     this.activeAudioUrl = url;
     this.statusDetail = '';
     this.phaseOverride = '';
@@ -1709,10 +1966,18 @@ class NoteReaderMobilePlugin extends Plugin {
         }
       });
       let requested = false;
+      const seek = this.pendingSeek;
       const ready = () => {
         if (settled || requested) return;
         clearTimeout(metadataTimer);
         if (sessionId !== this.sessionId || runId !== this.runId || this.activeAudio !== audio) { settle('cancelled'); return; }
+        recordDuration();
+        if (seek && seek.index === index && seek.part === part) {
+          this.pendingSeek = null;
+          if (Number.isFinite(audio.duration) && audio.duration > 0) {
+            try { audio.currentTime = Math.max(0, Math.min(audio.duration - .001, seek.partFraction * audio.duration)); } catch { /* start at part */ }
+          }
+        }
         if (exact) {
           if (!this.settings.persistentAudioCache || !this.cacheSpeechAllowed(this.cacheSpeechSettings())
             || exact.signature !== onlineConfiguration(this.cacheSpeechSettings())
@@ -1722,11 +1987,16 @@ class NoteReaderMobilePlugin extends Plugin {
           if (Math.abs(audio.currentTime - exact.time) > .2) { settle('resume-fallback'); return; }
         }
         requested = true;
-        play();
+        audio.noteReaderPendingMetadata = false;
+        if (!this.pauseRequested) play();
       };
       audio.onloadedmetadata = ready;
-      if (!exact || audio.readyState >= 1) ready();
-      else { metadataTimer = setTimeout(() => settle('resume-fallback'), 5000); audio.load(); }
+      if ((!seek && !exact) || audio.readyState >= 1 || (seek && audio.duration > 0)) ready();
+      else {
+        audio.noteReaderPendingMetadata = true;
+        metadataTimer = setTimeout(() => exact ? settle('resume-fallback') : ready(), 5000);
+        audio.load();
+      }
     });
   }
 
@@ -1748,17 +2018,24 @@ class NoteReaderMobilePlugin extends Plugin {
   }
 
   requestAudioPlayback(audio, onError) {
+    const request = audio.noteReaderPlayRequest = (audio.noteReaderPlayRequest || 0) + 1;
+    const rejected = error => {
+      if (this.activeAudio !== audio || request !== audio.noteReaderPlayRequest) return;
+      if (error?.name === 'AbortError' && this.pauseRequested) return;
+      onError(error);
+    };
     try {
       const result = audio.play();
       if (result && typeof result.then === 'function') void result.then(() => {
         if (this.activeAudio === audio && this.pauseRequested) audio.pause();
-      }, onError);
+      }, rejected);
     } catch (error) {
-      onError(error);
+      rejected(error);
     }
   }
 
   cancelActivePlayback() {
+    this.cancelGap?.(); this.gapUntil = 0;
     if (this.settings.rememberReadingPosition && this.activeAudio) void this.rememberPosition(getCurrentPlaybackItem(this.queue)).catch(() => {});
     const settle = this.activePlaybackSettle;
     this.activePlaybackSettle = null;
@@ -1797,6 +2074,7 @@ class NoteReaderMobilePlugin extends Plugin {
     this.playbackTimings?.suspend();
     this.queue = reducePlaybackQueueState(this.queue, { type: 'pause' });
     if (this.activeAudio) {
+      markPaused(this.activeAudio);
       this.activeAudio.pause();
     }
     if (typeof window !== 'undefined' && window.speechSynthesis) {
@@ -1813,10 +2091,11 @@ class NoteReaderMobilePlugin extends Plugin {
     this.pauseRequested = false;
     this.queue = reducePlaybackQueueState(this.queue, { type: 'resume' });
     this.preparationPool?.pause(false);
-    if (this.activeAudio) {
+    if (this.activeAudio && !this.activeAudio.noteReaderPendingMetadata) {
       const sessionId = this.sessionId;
       const runId = this.runId;
       const audio = this.activeAudio;
+      resumeWithContext(audio, this.settings.resumeRewindSeconds);
       this.playbackBlocked = false;
       this.requestAudioPlayback(audio, (error) => {
         if (sessionId === this.sessionId && runId === this.runId && this.activeAudio === audio
@@ -1859,12 +2138,26 @@ class NoteReaderMobilePlugin extends Plugin {
     if (target === this.queue.currentIndex) {
       return;
     }
+    this.selectChunk(target);
+  }
+
+  selectChunk(target, seek = null) {
+    if (!Number.isInteger(target) || !this.queue.items[target]) return;
+    const paused = !!this.pauseRequested;
     this.runId += 1;
     this.cancelActivePlayback();
-    this.pauseRequested = false;
+    this.pauseRequested = paused;
+    this.pendingSeek = seek;
+    if (this.listening) this.listening.systemProgress = 0;
+    this.playingPartIndex = seek?.part || 0;
+    this.resumeCheckpoint = null;
+    this.phaseOverride = this.statusDetail = '';
     this.queue = reducePlaybackQueueState(this.queue, { type: 'select', index: target });
-    this.preparationPool?.select(this.onlinePlan(target)[0]?.key);
-    this.preparationPool?.pause(false);
+    if (paused && this.queue.status !== 'paused') {
+      this.queue = reducePlaybackQueueState(reducePlaybackQueueState(this.queue,{type:'play'}), {type:'pause'});
+    }
+    this.preparationPool?.select(this.onlinePlans?.get(target)?.[this.playingPartIndex]?.key);
+    this.preparationPool?.pause(paused);
     this.playbackTimings?.begin('jumpToPlaying');
     this.renderViews();
     void this.runFromCurrent();
@@ -1905,7 +2198,7 @@ class NoteReaderMobilePlugin extends Plugin {
     if (!this.settings.rememberReadingPosition || !item || !item.metadata || !item.metadata.filePath) {
       return;
     }
-    this.settings.readingPositions = upsertReadingPosition(this.settings.readingPositions, {
+    this.settings.readingPositions = normalizeReadingPositions(this.settings.readingPositions, {
       anchor: createReadingAnchor(item.text),
       chunkIndex: item.metadata.chunkIndex,
       fileMtime: item.metadata.fileMtime,
@@ -1924,6 +2217,33 @@ class NoteReaderMobileSettingTab extends PluginSettingTab {
   constructor(app, plugin) {
     super(app, plugin);
     this.plugin = plugin;
+  }
+
+  hide() { this.refreshOverview = null; }
+
+  describeEngine(ui, languageIndex) {
+    const s = this.plugin.settings, engine = s.speechEngine;
+    const t = (en, zh) => languageIndex === 2 ? zh : en;
+    const custom = t('Custom voice', '自定义音色'), consent = t('Permission needed', '待授权');
+    const pending = t('Setup needed', '待配置');
+    if (engine === 'system') {
+      const voices = globalThis.speechSynthesis?.getVoices?.() || [];
+      const selected = voices.find(v => v.voiceURI === s.systemVoiceUri);
+      return { voice: s.systemVoiceUri ? selected?.name : ui.deviceDefault,
+        issue: !voices.length || (s.systemVoiceUri && !selected) ? t('Check voices', '请检查音色') : '',
+        readyLabel: t('Available', '可用') };
+    }
+    if (engine === 'byok') return { voice: s.byokProfile?.voice ? custom : '',
+      issue: getByokConfigurationError(s.byokProfile, false) ? pending : !hasByokConsent(s.byokProfile) ? consent : '' };
+    if (engine === 'remote-cosyvoice') return { voice: s.remoteVoice ? custom : t('Service default', '服务默认'),
+      issue: !s.remoteEndpoint ? pending : !s.remoteConsent ? consent : '' };
+    const prefix = engine === 'openrouter' ? 'openRouter' : engine;
+    const id = s[prefix + 'Voice'];
+    const presets = engine === 'openrouter' ? getOpenRouterVoices(s.openRouterModel) : MICROSOFT_VOICES;
+    const voice = engine === 'mimo' ? MIMO_VOICES.find(value => value === id) : presets.find(([key]) => key === id)?.[languageIndex];
+    const issue = !s[prefix + 'Consent'] ? consent : !s[prefix + 'SecretName'] || !this.app.secretStorage
+      ? t('Select API secret', '待选择密钥') : !id || (engine === 'azure' && !s.azureRegion) ? pending : '';
+    return { voice: voice?.split(/[（(]/)[0].trim() || custom, issue };
   }
 
   addSecretSetting(containerEl, ui, description, settingKey) {
@@ -1949,37 +2269,63 @@ class NoteReaderMobileSettingTab extends PluginSettingTab {
     containerEl.empty();
     const ui = getUi(this.plugin.settings);
     containerEl.addClass('note-reader-mobile-settings');
-    containerEl.createEl('h2', { text: ui.title });
+    const heading = containerEl.createDiv({ cls: 'cozy-mobile-settings-header' });
+    heading.createEl('h2', { text: ui.title });
     const languageIndex = this.plugin.settings.settingsLanguage === 'chinese' ? 2 : 1;
-
-    new Setting(containerEl)
-      .setName(ui.settingsLanguage)
-      .addDropdown((dropdown) => dropdown
-        .addOption('english', 'English')
-        .addOption('chinese', '中文')
-        .setValue(this.plugin.settings.settingsLanguage)
-        .onChange(async (value) => {
-          this.plugin.settings.settingsLanguage = value;
-          await this.plugin.saveSettings();
-          this.display();
-          this.plugin.renderViews();
-        }));
+    const language = heading.createEl('select');
+    language.setAttr('aria-label',ui.settingsLanguage);
+    for (const [id, text] of [['english','English'], ['chinese','中文']]) language.createEl('option', { text }).value = id;
+    language.value = this.plugin.settings.settingsLanguage;
+    language.addEventListener('change', () => this.plugin.runSafely(async () => {
+      this.plugin.settings.settingsLanguage = language.value;
+      await this.plugin.saveSettings();
+      this.display();
+      this.plugin.renderViews();
+    }));
 
     const tabs = containerEl.createDiv({ cls: 'note-reader-mobile-settings-tabs' });
     tabs.setAttr('role', 'tablist');
     this.activeTab ||= 'engine';
+    const buttons = new Map(), panels = new Map();
+    // Keep first open cheap: another category is only mounted on request or search.
+    const mount = id => {
+      if (!panels.has(id)) {
+        const page = containerEl.createDiv({ cls: 'note-reader-mobile-settings-panel' });
+        page.setAttr('role', 'tabpanel');
+        page.setAttr('aria-label', buttons.get(id).textContent);
+        page.hidden = this.activeTab !== id;
+        panels.set(id, page);
+        this.renderPage(page, id, ui, languageIndex);
+      }
+      return panels.get(id);
+    };
     for (const [id, label] of [['engine', ui.engineTab], ['playback', ui.playbackTab], ['academic', ui.academicTab], ['privacy', ui.privacyTab]]) {
       const button = tabs.createEl('button', { text: label });
+      buttons.set(id, button);
       button.type = 'button';
       button.setAttr('role', 'tab');
       button.setAttr('aria-selected', String(this.activeTab === id));
       button.toggleClass('is-active', this.activeTab === id);
-      button.addEventListener('click', () => { this.activeTab = id; this.display(); });
+      button.addEventListener('click', () => {
+        this.activeTab = id;
+        mount(id);
+        for (const [key, tab] of buttons) {
+          tab.setAttr('aria-selected', String(id === key));
+          tab.toggleClass('is-active', id === key);
+          if (panels.has(key)) panels.get(key).hidden = id !== key;
+        }
+      });
     }
+    mount(this.activeTab);
+    require('./settings-search').installSettingsSearch(tabs, this.plugin.settings.settingsLanguage,
+      () => Array.from(buttons, ([id, button]) => [button, mount(id)]), setIcon);
+  }
 
-    if (this.activeTab === 'engine') {
+  renderPage(containerEl, id, ui, languageIndex) {
+    if (id === 'engine') {
 
-    renderEngineChoice(containerEl, this, Setting, true, { system: ui.system, local: ui.remote, byok: ui.byok });
+    renderEngineChoice(containerEl, this, Setting, true, { system: ui.system, local: ui.remote, byok: ui.byok,
+      setIcon, describe: () => this.describeEngine(ui, languageIndex) });
 
     if (this.plugin.settings.speechEngine === 'system') {
       const voices = typeof window !== 'undefined' && window.speechSynthesis
@@ -2133,7 +2479,8 @@ class NoteReaderMobileSettingTab extends PluginSettingTab {
     renderPreview(containerEl, this, setIcon);
     }
 
-    if (this.activeTab === 'playback') {
+    if (id === 'playback') {
+    addComfortSettings(containerEl, this.plugin, Setting);
     new Setting(containerEl)
       .setName(this.plugin.settings.settingsLanguage === 'chinese' ? '自动跟随朗读（实验性）' : 'Auto-follow reading (experimental)')
       .setDesc(this.plugin.settings.settingsLanguage === 'chinese'
@@ -2179,15 +2526,17 @@ class NoteReaderMobileSettingTab extends PluginSettingTab {
         if (!value && typeof document !== 'undefined' && document.hidden) this.plugin.pauseReading();
         this.plugin.backgroundControls?.update();
       }));
-    new Setting(playbackAdvanced).setName(ui.rapidStart).setDesc(ui.rapidStartDesc)
+    const quickStart = new Setting(playbackAdvanced).setName(ui.rapidStart)
+      .setDesc(languageIndex === 2 ? '首句较短时可更早播放。' : 'Start sooner when the first sentence is short.')
       .addToggle((toggle) => toggle.setValue(this.plugin.settings.rapidStart).onChange(async (value) => {
         this.plugin.settings.rapidStart = value;
         await this.plugin.saveSettings();
       }));
+    addTechnicalHelp(quickStart, this.plugin.settings.settingsLanguage, ui.rapidStartDesc);
     new Setting(playbackAdvanced).setName(this.plugin.settings.settingsLanguage === 'chinese' ? '提前准备下一小段' : 'Prepare the next audio part')
       .setDesc(this.plugin.settings.settingsLanguage === 'chinese'
-        ? '默认关闭。开启后最多提前发送下一小段，最多两个合成请求同时进行；未收听的内容也可能计费。停止或换文档清除本次音频缓存。'
-        : 'Off by default. Prepare at most one upcoming part, with up to two synthesis requests in flight. Unplayed text may be billed. Stop or change documents to clear session audio.')
+        ? '默认关闭。最多提前发送下一小段，同时最多两个请求。1.5 倍速及以上可能按近期耗时缩短过渡段，增加请求。未收听内容也可能计费。'
+        : 'Off by default. Prepare at most one upcoming part, with up to two requests in flight. At 1.5x or faster a slow service may trigger shorter parts and more requests. Unplayed text may be billed.')
       .addToggle(toggle => toggle.setValue(this.plugin.settings.onlinePrefetch).onChange(async value => {
         this.plugin.settings.onlinePrefetch = value;
         await this.plugin.saveSettings();
@@ -2200,7 +2549,7 @@ class NoteReaderMobileSettingTab extends PluginSettingTab {
         await this.plugin.saveSettings();
       }));
     }
-    if (this.activeTab === 'academic') {
+    if (id === 'academic') {
     const customProfile = require('./reading-profile-setting').addReadingProfileSetting(containerEl, this.plugin, Setting, () => this.display());
     const refreshPreview = require('./academic-preview').addAcademicPreview(containerEl, this.plugin.settings.settingsLanguage,
       sample => this.plugin.prepareText(sample));
@@ -2234,8 +2583,8 @@ class NoteReaderMobileSettingTab extends PluginSettingTab {
         this.plugin.settings.pdfSkipHeaders = value;
         await saveAcademic();
       }));
-    new Setting(containerEl).setName(label('PDF footnote reading', 'PDF 脚注朗读'))
-      .setDesc(label('Body only by default. Uses bottom-page markers, smaller type and spacing to identify notes and first-page correspondence blocks. Uncertain text and selection-only reading are preserved. Applies next session.', '默认只读正文。结合页底标号、小字号及间距识别脚注和首页作者信息；不确定的文字及仅选中文字保留。下次朗读生效。'))
+    const footnoteMode = new Setting(containerEl).setName(label('PDF footnote reading', 'PDF 脚注朗读'))
+      .setDesc(label('Body only by default. Applies to the next reading, not selection-only reading.', '默认只读正文。下次朗读生效，不影响仅朗读选中文字。'))
       .addDropdown((dropdown) => dropdown.addOption('body', label('Body only', '只读正文'))
         .addOption('inline', label('Original order, including footnotes', '保留原顺序（含脚注）'))
         .addOption('footnotes', label('Footnotes only', '只读脚注'))
@@ -2243,6 +2592,9 @@ class NoteReaderMobileSettingTab extends PluginSettingTab {
           this.plugin.settings.pdfFootnoteMode = normalizeFootnoteMode(value);
           await saveAcademic();
         }));
+    addTechnicalHelp(footnoteMode, this.plugin.settings.settingsLanguage, label(
+      'Uses bottom-page markers, smaller type and spacing to identify notes and first-page correspondence blocks. Uncertain text is preserved.',
+      '结合页底标号、小字号和间距识别脚注及首页作者信息，无法确定的文字会保留。'));
     if (customProfile) {
     for (const [key, name] of [['academicMathMode', label('Formula reading', '公式朗读')], ['academicTableMode', label('Table reading', '表格朗读')]]) {
       new Setting(containerEl).setName(name)
@@ -2291,7 +2643,7 @@ class NoteReaderMobileSettingTab extends PluginSettingTab {
         await saveAcademic();
       }));
     }
-    if (this.activeTab === 'playback') {
+    if (id === 'playback') {
     new Setting(containerEl)
       .setName(ui.remember)
       .setDesc(ui.rememberDesc)
@@ -2300,7 +2652,7 @@ class NoteReaderMobileSettingTab extends PluginSettingTab {
         await this.plugin.saveSettings();
       }));
     }
-    if (this.activeTab === 'privacy') {
+    if (id === 'privacy') {
     const label = (en, zh) => this.plugin.settings.settingsLanguage === 'chinese' ? zh : en;
     new Setting(containerEl).setName(ui.privacy).setDesc(ui.privacyDesc);
     addDeviceCacheSettings(containerEl, this.plugin, Setting, Notice);

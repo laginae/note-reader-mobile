@@ -8,7 +8,7 @@ Read Markdown notes, text-based PDFs and local HTML in Obsidian on your phone or
 
 **Formerly Note and PDF Voice Reader for Mobile.** Same plugin, new name. Your settings and update path remain unchanged; no reinstall is required.
 
-**0.9.3:** Highlights now recover after you switch files or reopen a paused PDF. With **Playback → Auto-follow reading (experimental)** enabled, the reader rechecks the current passage after the view loads. Manual browsing still pauses following; return to the reading position in the mini outline to resume. Auto-follow and background playback are off by default. [Changes and limitations](docs/release-0.9.3.md) · [PDF filtering and cached resume in 0.9.2](docs/release-0.9.2.md).
+**2.0.0:** Pause, drag the timeline to preview a passage, then resume from there. Replay a short passage or set the pronunciation of a selected term. Auto-follow and background playback are experimental and off by default. [Changes and limitations](docs/release-2.0.0.md) · [Highlight recovery in 0.9.3](docs/release-0.9.3.md) · [PDF filtering and cached resume in 0.9.2](docs/release-0.9.2.md).
 
 ## Quick Demos
 
@@ -128,6 +128,9 @@ On phones, opening the reading bar temporarily keeps the current pane's native t
 - Touch-sized controls, vertical layouts, pause/resume, and chunk navigation
 - Online synthesis is on demand by default; optional one-part lookahead reduces gaps
 - Local online-audio playback speed, volume and seeking within the currently loaded audio
+- Drag the expanded player's overall timeline to preview time, excerpts and available heading/page information. Lighter shading shows contiguous prepared audio. Unknown durations are estimated. Jumping and scrubbing preserve pause. System speech seeks to segment starts; online audio uses proportional positioning in the target part.
+- Replay the current part or set a pronunciation under **Reading, outline and export**. Rules are stored in plugin settings for future readings. Online services receive substituted text. Never save private text or credentials in the dictionary.
+- Optional natural pauses and 1- or 2-second rewind after pauses of at least 30 seconds are off by default. Rewind requires the same seekable audio and no manual seek. With prefetch enabled, at 1.5x or faster slow preparation may shorten transitions and increase requests and costs. Only one future part is prefetched.
 - Categorized settings, academic text handling and progressive opening audio within logical chunks
 
 ## Online Setup

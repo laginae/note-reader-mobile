@@ -86,7 +86,7 @@ function markdownHighlightSource(raw, chunks, clean, context) {
       return to > from ? [{ ...block, speech: block.speech.slice(from, to) }] : [];
     });
   }
-  return { kind: 'markdown', text, ranges: mapSpeechBlocks(blocks, chunks) };
+  return { kind: 'markdown', text, ranges: mapSpeechBlocks(blocks, chunks), blocks };
 }
 
 function pdfHighlightBlocks(pages, clean) {

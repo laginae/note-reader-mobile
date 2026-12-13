@@ -63,7 +63,10 @@ function mobileMiniAdapter(plugin) {
     },
     pauseFollow(view) {
       const session = plugin.readingHighlights?.session;
-      if (session?.file === view.file) session.followPaused = true;
+      if (session?.file === view.file) {
+        session.followPaused = true;
+        plugin.updateFollowControls?.();
+      }
     },
     async locateEdge(view, data, end, cancelled = () => false) {
       if (cancelled()) return;
@@ -97,7 +100,10 @@ function mobileMiniAdapter(plugin) {
       await workspace.revealLeaf(view.leaf);
       const target = current(view, data)?.target;
       if (!valid(view, data) || !target || plugin.readingHighlights?.session !== session) return;
-      if (locateReadingTarget({ ...data, view, targets: [target] }) && session) session.followPaused = false;
+      if (locateReadingTarget({ ...data, view, targets: [target] }) && session) {
+        session.followPaused = false;
+        plugin.updateFollowControls?.();
+      }
     },
     positions(view, data) {
       let reading = -1;

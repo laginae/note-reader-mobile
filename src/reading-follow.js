@@ -37,7 +37,9 @@ function watchReadingBrowse(controller, root, session) {
     if (event.type === 'pointerdown' && event.button !== 1
       && !(event.target?.clientWidth > 0 && event.target.scrollHeight > event.target.clientHeight
         && event.offsetX >= event.target.clientWidth)) return;
+    if (session.followPaused) return;
     session.followPaused = true;
+    controller.plugin.updateFollowControls?.();
   };
   const events = ['wheel', 'touchmove', 'pointerdown'];
   for (const type of events) root.addEventListener(type, pause, { passive: true, capture: true });

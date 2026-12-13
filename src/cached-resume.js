@@ -1,6 +1,24 @@
 'use strict';
 
-const { normalizeAudioCheckpoint, uniqueReadingSuffix, normalizeAnchorText, MAX_AUDIO_CHECKPOINT_CHARS } = require('@laginae/note-reader-core');
+const core = require('@laginae/note-reader-core');
+const { uniqueReadingSuffix, normalizeAnchorText, MAX_AUDIO_CHECKPOINT_CHARS } = core;
+
+// Reconstruct a split made under a different network load. The core validates
+// the checkpoint; the mobile plan only adds a bounded character limit.
+function keepBridge(checkpoint, raw) {
+  if (checkpoint && raw?.audioId === checkpoint.audioId && raw.digest === checkpoint.digest
+    && Number.isInteger(raw.bridge) && raw.bridge >= 132 && raw.bridge <= 190) checkpoint.bridge = raw.bridge;
+  return checkpoint;
+}
+
+function normalizeReadingPositions(positions, update) {
+  const result = update ? core.upsertReadingPosition(positions, update) : core.normalizeReadingPositions(positions);
+  for (const [path, entry] of Object.entries(result)) {
+    const raw = update?.filePath === path ? update : positions[path];
+    keepBridge(entry.cachedAudio, raw?.cachedAudio);
+  }
+  return result;
+}
 
 async function chunkDigest(text) {
   if (!text || text.length > MAX_AUDIO_CHECKPOINT_CHARS || !globalThis.crypto?.subtle) return null;
@@ -20,7 +38,7 @@ async function restorePreparedChunks(chunks, position) {
   }
   const found = uniqueReadingSuffix(source, normalizeAnchorText(position?.anchor));
   if (!found) return null;
-  const checkpoint = normalizeAudioCheckpoint(position.cachedAudio);
+  const checkpoint = keepBridge(core.normalizeAudioCheckpoint(position.cachedAudio), position.cachedAudio);
   let exact = false;
   if (checkpoint) {
     try { exact = await chunkDigest(found.text.slice(0, checkpoint.length)) === checkpoint.digest; } catch {}
@@ -37,7 +55,8 @@ async function restorePreparedChunks(chunks, position) {
 
 function audioCheckpoint(audio) {
   if (!audio || audio.seeking || !(audio.duration > audio.currentTime + .25)) return null;
-  return normalizeAudioCheckpoint({ ...audio.noteReaderCheckpoint, audioTime: audio.currentTime });
+  return keepBridge(core.normalizeAudioCheckpoint({ ...audio.noteReaderCheckpoint, audioTime: audio.currentTime }),
+    audio.noteReaderCheckpoint);
 }
 
-module.exports = { chunkDigest, restorePreparedChunks, audioCheckpoint };
+module.exports = { chunkDigest, restorePreparedChunks, audioCheckpoint, normalizeReadingPositions };

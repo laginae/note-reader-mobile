@@ -48,7 +48,11 @@ class Control {
   setTooltip() { return this; }
 }
 class Setting {
-  constructor(container) { container.rows ||= []; container.rows.push(this); this.settingEl = container.createDiv(); this.controlEl = this.settingEl.createDiv(); }
+  constructor(container) {
+    const tab = container.className === 'note-reader-mobile-settings-panel' ? container.parentElement : container;
+    tab.rows ||= []; tab.rows.push(this); this.settingEl = container.createDiv(); this.controlEl = this.settingEl.createDiv();
+    this.descEl = this.settingEl.createDiv();
+  }
   setName(value) { this.name = value; return this; }
   setDesc(value) { this.desc = value; return this; }
   control(callback) { this.input = new Control(); callback(this.input); return this; }
@@ -150,6 +154,108 @@ function sourceFixture(plugin, extension = 'md') {
   plugin.app.workspace.revealLeaf = async (value) => { plugin.app.workspace.activeLeaf = value; };
   return leaf;
 }
+
+test('compact controls distinguish disabled and paused follow, and keep other files out of scope', async () => {
+  const plugin=fixture({settingsLanguage:'chinese',readingFollow:true, speed:1.75});
+  const leaf=sourceFixture(plugin);
+  const calls=[];
+  const session={file:leaf.view.file,followPaused:true};
+  plugin.readingHighlights={ session,update:(...args)=>calls.push(args) };
+  plugin.showToolbar();
+  const dock=plugin.dock;
+  assert.equal(dock.scope.hidden,true);
+  assert.equal(dock.follow.firstElementChild.icon,'circle-pause');
+  assert.match(dock.follow.attrs['aria-label'],/已暂停/);
+  assert.equal(dock.speed.value,'1.75');
+  await plugin.toggleReadingFollow();
+  assert.equal(plugin.saved.length,0);
+  assert.equal(session.followPaused,false);assert.deepEqual(calls.at(-1),[true,true]);
+  assert.equal(dock.follow.attrs['aria-pressed'],'true');
+  await plugin.toggleReadingFollow();
+  assert.equal(plugin.saved.length,1);assert.equal(plugin.settings.readingFollow,false);
+  assert.equal(dock.follow.attrs['aria-pressed'],'false');
+  assert.equal(dock.follow.firstElementChild.icon,'move-vertical');
+  sourceFixture(plugin); plugin.syncToolbar();
+  assert.equal(plugin.dock.follow.hidden,true);
+  await plugin.toggleReadingFollow();
+  assert.equal(plugin.saved.length,1);
+});
+
+test('expanded controls reuse focused elements and show non-preset speed without rounding', async () => {
+  const plugin=fixture({speed:1.15});
+  sourceFixture(plugin);
+  const panel=new Element();
+  plugin.renderView(panel);
+  const refs=plugin.playerViews.get(panel);
+  assert.deepEqual(refs.speedButtons.map(([n])=>n),[1,1.25,1.5,1.75,2]);
+  assert.equal(refs.transport.children[2],refs.pause);
+  assert.equal(refs.actions.open,false);
+  const menu=panel.all().find(n=>n.className==='cozy-speed-menu');
+  const select=menu.children.find(n=>n.tagName==='SELECT');
+  assert.equal(select.value,'1.15');
+  refs.actions.open=true;
+  plugin.settings.speed=1.75;plugin.renderView(panel);
+  assert.equal(select.value,'1.75');
+  assert.equal(refs.actions.open,true);assert.equal(refs.speedButtons[3][1].attrs['aria-pressed'],'true');
+  plugin.settings.volume=0;plugin.renderView(panel);
+  assert.equal(refs.volumeIcon.icon,'volume-x');
+});
+
+test('ending playback leaves the scope usable without hiding a mobile error', () => {
+  const plugin=fixture(); sourceFixture(plugin); plugin.showToolbar();
+  plugin.fail(new Error('Public test failure'));
+  const bar=plugin.dock;
+  assert.equal(bar.scope.hidden,false);
+  assert.equal(bar.scope.disabled,false);
+  assert.equal(bar.outcome.textContent,'Public test failure');
+  assert.equal(bar.outcome.hidden,false);
+  plugin.stopReading({quiet:true});
+  assert.equal(bar.outcome.hidden,true);
+});
+
+test('engine summary respects the mobile credential and permission names without exposing either',()=>{
+  const plugin=fixture({settingsLanguage:'chinese',speechEngine:'openrouter',openRouterConsent:true,openRouterSecretName:'preview-reference'});
+  const tab=new loaded.__test.NoteReaderMobileSettingTab(plugin.app,plugin);
+  plugin.app.secretStorage.getSecret=()=>assert.fail('UI should not read credentials');
+  tab.display();
+  const state=tab.containerEl.all().find(e=>e.className==='cozy-engine-state');
+  assert.equal(state.textContent,'配置已填');
+  plugin.settings.openRouterConsent=false;tab.refreshOverview();assert.equal(state.textContent,'待授权');
+  assert.ok(!tab.containerEl.all().some(e=>e.textContent.includes('preview-reference')));
+  assert.equal(plugin.saved.length,0);
+});
+
+test('paused mobile navigation stays silent until resume and only then starts the chosen chunk', async () => {
+  const p=fixture({speechEngine:'mimo',onlinePrefetch:true}),plays=[];
+  p.resetPreparation();
+  p.playOnlineParts=async text=>{plays.push(text);return 'cancelled';};
+  p.pauseReading();p.moveChunk(1);p.moveChunk(-1);p.moveChunk(1);
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(p.pauseRequested,true);assert.equal(p.preparationPool.paused,true);
+  assert.equal(p.queue.currentIndex,1);assert.deepEqual(plays,[]);
+  p.resumeReading();await new Promise(resolve=>setImmediate(resolve));
+  assert.deepEqual(plays,['Second paragraph.']); p.stopReading({quiet:true});
+});
+
+test('mobile time-weighted seek waits silently, then starts the right part at its fractional time', async t=>{
+  const p=fixture({speechEngine:'mimo',onlinePrefetch:false}),calls=[];
+  const original=global.Audio;t.after(()=>{global.Audio=original});
+  global.Audio=class {
+    constructor(){this.duration=70;this.readyState=1;this.paused=true;this.currentTime=0;}
+    play(){this.paused=false;this.onplaying?.();return Promise.resolve()}
+    pause(){this.paused=true} load(){} removeAttribute(){}
+  };
+  p.prepareOnlineAudio=async part=>{calls.push(part.text);return {arrayBuffer:new ArrayBuffer(8),mimeType:'audio/mpeg'}};
+  p.queue=createPlaybackQueueState(['One.','Two.','Three.']);
+  p.resetPreparation();p.pauseReading();
+  const s=p.sessionTimeline();s.audioDurations={0:10,1:20,2:70};
+  p.seekOverall(.5);await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(p.queue.currentIndex,2);assert.ok(p.pauseRequested);assert.equal(calls.length,0);
+  p.resumeReading();await new Promise(resolve=>setImmediate(resolve));
+  assert.deepEqual(calls,['Three.']);assert.equal(p.activeAudio.currentTime,20);
+  p.pauseReading();assert.ok(p.replayPart());assert.equal(p.activeAudio.currentTime,0);assert.ok(p.pauseRequested);
+  p.stopReading({quiet:true});
+});
 
 test('speech terms are applied once per request without changing queue text or exceeding limits', async () => {
   const plugin = fixture({ speechEngine:'mimo', speechTermsEnabled:true, speechTerms:'AI = artificial intelligence' });
@@ -1043,6 +1149,44 @@ test('HTML source reading, saved anchors and cancellation never pass markup to s
   let finish; result = null; plugin.app.vault.cachedRead = () => new Promise((resolve) => { finish = resolve; });
   const pending = plugin.readFile(); plugin.stopReading({ quiet: true }); finish('<p>Cancelled.</p>'); await pending;
   assert.equal(result, null);
+});
+
+test('audio interruption after intentional pause or superseded play is not a failure',async()=>{
+  const plugin=fixture({speechEngine:'mimo'});
+  const errors=[],pending=[];
+  const audio=plugin.activeAudio={play:()=>new Promise((_,reject)=>pending.push(reject))};
+  const play=()=>plugin.requestAudioPlayback(audio,e=>errors.push(e.name));
+  const interrupt=async name=>{pending.shift()({name});await Promise.resolve();};
+  plugin.pauseRequested=false;play();
+  plugin.pauseRequested=true;await interrupt('AbortError');
+  plugin.pauseRequested=false;play();play();
+  await interrupt('AbortError');
+  assert.deepEqual(errors,[]);
+  await interrupt('NotAllowedError');
+  play();await interrupt('AbortError');
+  assert.deepEqual(errors,['NotAllowedError','AbortError']);
+});
+
+test('adaptive part boundaries survive a validated cached resume with no timing samples', async () => {
+  const { chunkDigest, audioCheckpoint, restorePreparedChunks, normalizeReadingPositions } = require('../src/cached-resume');
+  const text = multipartText + ' A short example completes the middle section. ' + 'More public words follow here. '.repeat(4).trim();
+  const plugin = fixture({speechEngine:'mimo',onlinePrefetch:true,speed:1.75});
+  plugin.queue = createPlaybackQueueState([{id:'public',text}]);
+  plugin.preparationCosts = [150,150];
+  const original = plugin.onlinePlan(0);
+  assert.equal(original[2].bridge,132);
+  const cachedAudio = audioCheckpoint({currentTime:3,duration:30,noteReaderCheckpoint:{
+    audioId:'a'.repeat(32),digest:await chunkDigest(text),length:text.length,partIndex:2,bridge:original[2].bridge}});
+  const saved = normalizeReadingPositions({}, {filePath:'Sample.md',kind:'markdown',anchor:text,cachedAudio});
+  const pos = normalizeReadingPositions(saved)['Sample.md'];
+  plugin.resumeCheckpoint = (await restorePreparedChunks([text],pos)).checkpoint;
+  assert.equal(plugin.resumeCheckpoint.bridge,132);
+  plugin.onlinePlans.clear();
+  plugin.preparationCosts = [];
+  plugin.settings.speed = 1;
+  assert.deepEqual(plugin.onlinePlan(0),original);
+  pos.cachedAudio.bridge = 4096;
+  assert.equal(normalizeReadingPositions({'Sample.md':pos})['Sample.md'].cachedAudio.bridge,undefined);
 });
 
 test('cached resume seeks only the same audio; missing, changed and unseekable caches play from the segment start', async t => {
