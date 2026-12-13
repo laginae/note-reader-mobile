@@ -48,6 +48,8 @@
 
 ## 在线服务配置
 
+[2.0.1 授权修复](docs/release-2.0.1.md)：修改自定义语音或远程 CosyVoice 的接口地址后，插件会清除密钥关联和授权，不会删除 Obsidian 中保存的密钥。请核对新地址，按需选择密钥，再允许在线处理。移动版仍要求使用 HTTPS。
+
 ### 小米 MiMo
 
 在 [MiMo 控制台](https://platform.xiaomimimo.com/) 获取 API 密钥，通过 Obsidian 秘密选择器保存和关联，然后允许在线处理。默认使用**冰糖中文女声**，**白桦**仍可用于中文和英文，已有音色选择不变。采用保守的 200 字符分段，未确认完整生成时停止而不跳段。这是插件限制，不是官方公布的接口上限。价格和优惠可能变化，不承诺永久免费。详见 [官方语音合成指南](https://mimo.mi.com/docs/zh-CN/quick-start/usage-guide/audio/speech-synthesis-v2.5)。

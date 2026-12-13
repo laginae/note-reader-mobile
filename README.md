@@ -48,6 +48,8 @@ To browse and read local HTML files, install and enable **HTML Reader** as well.
 
 ## Online Setup
 
+[2.0.1 permission fix](docs/release-2.0.1.md): Changing a custom speech or remote CosyVoice endpoint clears the selected key and permission, not the key stored in Obsidian. Check the destination, select the appropriate key if needed and allow processing again. Mobile still requires HTTPS.
+
 ### Xiaomi MiMo
 
 Create a key in the [MiMo console](https://platform.xiaomimimo.com/), select its Obsidian secret, and enable processing. The default voice is **冰糖 (Bing Tang, Chinese female)**; **白桦 (Bai Hua)** remains available for Chinese and English, and existing voice choices are preserved. MiMo uses conservative 200-character chunks and rejects incomplete generation instead of silently advancing. This is a client-side limit, not an advertised provider maximum. Pricing/promotions may change; no permanent free-service guarantee is made. See the [official synthesis guide](https://mimo.mi.com/docs/en-US/quick-start/usage-guide/audio/speech-synthesis-v2.5).

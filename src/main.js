@@ -2219,7 +2219,7 @@ class NoteReaderMobileSettingTab extends PluginSettingTab {
     this.plugin = plugin;
   }
 
-  hide() { this.refreshOverview = null; }
+  hide() { this.refreshOverview = null; this.engineControls = null; }
 
   describeEngine(ui, languageIndex) {
     const s = this.plugin.settings, engine = s.speechEngine;
@@ -2247,6 +2247,7 @@ class NoteReaderMobileSettingTab extends PluginSettingTab {
   }
 
   addSecretSetting(containerEl, ui, description, settingKey) {
+    const controls = this.engineControls;
     if (typeof SecretComponent !== 'function' || !this.app.secretStorage) {
       new Setting(containerEl).setName(ui.secret).setDesc(ui.secretUnavailable);
       return;
@@ -2258,7 +2259,10 @@ class NoteReaderMobileSettingTab extends PluginSettingTab {
       .addComponent((element) => component = new SecretComponent(this.app, element)
         .setValue(this.plugin.settings[settingKey] || '')
         .onChange(async (value) => {
-          this.plugin.settings[settingKey] = String(value || '').trim();
+          if (!controls.active()) return;
+          const name = String(value || '').trim();
+          if (name === this.plugin.settings[settingKey]) return;
+          this.plugin.settings[settingKey] = name;
           await this.plugin.saveSettings();
         }));
     return component;
@@ -2266,6 +2270,7 @@ class NoteReaderMobileSettingTab extends PluginSettingTab {
 
   display() {
     const { containerEl } = this;
+    this.engineControls = null;
     containerEl.empty();
     const ui = getUi(this.plugin.settings);
     containerEl.addClass('note-reader-mobile-settings');
@@ -2323,6 +2328,18 @@ class NoteReaderMobileSettingTab extends PluginSettingTab {
 
   renderPage(containerEl, id, ui, languageIndex) {
     if (id === 'engine') {
+    const engine = this.plugin.settings.speechEngine;
+    let syncing = false;
+    // Only accept edits from the live panel. A host setValue() may call onChange.
+    const controls = this.engineControls = {
+      active: () => !syncing && this.engineControls === controls && !containerEl.hidden
+        && this.plugin.settings.speechEngine === engine,
+      show(component, value) {
+        if (!component) return;
+        syncing = true;
+        try { component.setValue(value); } finally { syncing = false; }
+      },
+    };
 
     renderEngineChoice(containerEl, this, Setting, true, { system: ui.system, local: ui.remote, byok: ui.byok,
       setIcon, describe: () => this.describeEngine(ui, languageIndex) });
@@ -2349,6 +2366,7 @@ class NoteReaderMobileSettingTab extends PluginSettingTab {
         .setName(ui.consent)
         .setDesc(ui.azureConsentDesc)
         .addToggle((toggle) => toggle.setValue(this.plugin.settings.azureConsent).onChange(async (value) => {
+          if (!controls.active()) return;
           this.plugin.settings.azureConsent = value;
           await this.plugin.saveSettings();
         }));
@@ -2386,6 +2404,7 @@ class NoteReaderMobileSettingTab extends PluginSettingTab {
         .setName(ui.consent)
         .setDesc(ui.openRouterConsentDesc)
         .addToggle((toggle) => toggle.setValue(this.plugin.settings.openRouterConsent).onChange(async (value) => {
+          if (!controls.active()) return;
           this.plugin.settings.openRouterConsent = value;
           await this.plugin.saveSettings();
         }));
@@ -2432,8 +2451,9 @@ class NoteReaderMobileSettingTab extends PluginSettingTab {
         .addToggle((toggle) => {
           remoteConsentToggle = toggle;
           toggle.setValue(this.plugin.settings.remoteConsent).onChange(async (value) => {
-          this.plugin.settings.remoteConsent = value;
-          await this.plugin.saveSettings();
+            if (!controls.active() || value === this.plugin.settings.remoteConsent) return;
+            this.plugin.settings.remoteConsent = value;
+            await this.plugin.saveSettings();
           });
         });
       new Setting(containerEl)
@@ -2443,9 +2463,10 @@ class NoteReaderMobileSettingTab extends PluginSettingTab {
           .setPlaceholder('https://tts.example.com/v1/audio/speech')
           .setValue(this.plugin.settings.remoteEndpoint)
           .onChange(async (value) => {
+            if (!controls.active()) return;
             const saved = this.plugin.updateRemoteEndpoint(value);
-            remoteConsentToggle.setValue(this.plugin.settings.remoteConsent);
-            remoteSecretComponent?.setValue(this.plugin.settings.remoteSecretName);
+            controls.show(remoteConsentToggle, this.plugin.settings.remoteConsent);
+            controls.show(remoteSecretComponent, this.plugin.settings.remoteSecretName);
             await saved;
           }));
       new Setting(containerEl)
@@ -2462,6 +2483,7 @@ class NoteReaderMobileSettingTab extends PluginSettingTab {
       this.engineConsentSetting = new Setting(containerEl).setName(ui.consent)
         .setDesc(zh ? '允许发送当前分段到小米 MiMo。请核对当前服务的数据政策和费用；每段最多 200 字符。' : 'Allow sending the current chunk to Xiaomi MiMo. Review its current data policy and pricing; chunks are capped at 200 characters.')
         .addToggle((toggle) => toggle.setValue(this.plugin.settings.mimoConsent).onChange(async (value) => {
+          if (!controls.active()) return;
           this.plugin.settings.mimoConsent = value;
           await this.plugin.saveSettings();
         }));
@@ -2685,6 +2707,9 @@ class NoteReaderMobileSettingTab extends PluginSettingTab {
     const zh = this.plugin.settings.settingsLanguage === 'chinese';
     const label = (en, cn) => zh ? cn : en;
     const settings = this.plugin.settings;
+    const controls = this.engineControls;
+    const provider = settings.byokProfile.provider;
+    const canEdit = () => controls.active() && this.plugin.settings.byokProfile.provider === provider;
     let consentToggle;
     let secretComponent;
     const notice = new Setting(containerEl).setName(label('OpenAI API notice', 'OpenAI 接口提醒'));
@@ -2693,21 +2718,28 @@ class NoteReaderMobileSettingTab extends PluginSettingTab {
       notice.settingEl.hidden = !message; notice.setDesc(message);
     };
     refreshNotice();
-    const update = async (patch) => {
-      this.plugin.settings.byokProfile = updateByokProfile(this.plugin.settings.byokProfile, patch);
+    const update = async (patch, redraw = false) => {
+      if (!canEdit()) return;
+      const current = this.plugin.settings.byokProfile;
+      const next = updateByokProfile(current, patch);
+      if (Object.keys(next).every(key => next[key] === current[key])) return;
+      this.plugin.settings.byokProfile = next;
       refreshNotice();
-      consentToggle?.setValue(hasByokConsent(this.plugin.settings.byokProfile));
-      secretComponent?.setValue(this.plugin.settings.byokProfile.secretName);
+      controls.show(consentToggle, hasByokConsent(next));
+      if (next.secretName !== current.secretName) controls.show(secretComponent, next.secretName);
       await this.plugin.saveSettings();
+      if (redraw && this.engineControls === controls) this.display();
     };
     this.engineConsentSetting = new Setting(containerEl).setName(ui.consent)
       .setDesc(label('Allow this configuration to send text and incur charges. The service may retain text or use it for training; BYOK does not guarantee ZDR. Review the provider policy before enabling. Revoking consent cannot recall sent text.', '允许此配置发送文本并产生费用。服务可能留存文本或用于训练，BYOK 不保证 ZDR；开启前请核对服务商政策。撤销授权无法收回已发送文本。'))
       .addToggle((toggle) => {
         consentToggle = toggle;
         toggle.setValue(hasByokConsent(settings.byokProfile)).onChange(async (value) => {
+          if (!canEdit()) return;
           const profile = this.plugin.settings.byokProfile;
+          if (value === hasByokConsent(profile)) return;
           const error = value && getByokConfigurationError(profile, false);
-          if (error) { toggle.setValue(false); new Notice(error); return; }
+          if (error) { controls.show(toggle, false); new Notice(error); return; }
           this.plugin.settings.byokProfile = value ? grantByokConsent(profile) : { ...profile, consent: '' };
           await this.plugin.saveSettings();
         });
@@ -2716,8 +2748,7 @@ class NoteReaderMobileSettingTab extends PluginSettingTab {
       Object.entries(BYOK_PROVIDERS).forEach(([id, preset]) => dropdown.addOption(id, preset.name));
       dropdown.setValue(settings.byokProfile.provider).onChange(async (value) => {
         const preset = BYOK_PROVIDERS[value];
-        await update({ provider: value, endpoint: preset.endpoint, model: preset.model, voice: preset.voice });
-        this.display();
+        await update({ provider: value, endpoint: preset.endpoint, model: preset.model, voice: preset.voice }, true);
       });
     });
     if (settings.byokProfile.provider === 'openai-realtime') new Setting(containerEl)
@@ -2729,7 +2760,7 @@ class NoteReaderMobileSettingTab extends PluginSettingTab {
     if (settings.byokProfile.provider === 'minimax') {
       endpoint.addDropdown((dropdown) => dropdown.addOption('https://api.minimax.io/v1/t2a_v2', label('International', '国际站'))
         .addOption('https://api.minimaxi.com/v1/t2a_v2', label('China', '中国站')).setValue(settings.byokProfile.endpoint)
-        .onChange(async (value) => { await update({ endpoint: value }); this.display(); }));
+        .onChange((value) => update({ endpoint: value }, true)));
     } else if (settings.byokProfile.provider === 'openai-compatible') {
       endpoint.addText((text) => text.setValue(settings.byokProfile.endpoint).onChange(async (value) => {
         await update({ endpoint: value });

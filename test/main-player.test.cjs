@@ -1311,6 +1311,142 @@ test('cancelling while paused between opening parts never requests the remainder
   assert.equal(count, 1);
 });
 
+// Some host controls call onChange when setValue updates their displayed value.
+function notifyOnProgrammaticChange(t) {
+  const original = Control.prototype.setValue;
+  t.mock.method(Control.prototype, 'setValue', function (value) {
+    const changed = this.value !== value;
+    original.call(this, value);
+    if (changed) this.change?.(value);
+    return this;
+  });
+}
+
+function consentFixture(engine) {
+  const plugin = fixture({
+    speechEngine: engine, remoteConsent: true, remoteSecretName: 'sample-key',
+    remoteEndpoint: 'https://old.example.org/tts',
+    byokProfile: grantByokConsent(normalizeByokProfile({ secretName: 'sample-key' })),
+  });
+  plugin.app.secretStorage.getSecret = () => assert.fail('Settings must not read credentials');
+  const tab = new loaded.__test.NoteReaderMobileSettingTab(plugin.app, plugin);
+  tab.display();
+  const field = name => tab.containerEl.rows.findLast(row => row.name === name).input;
+  return { plugin, tab, field };
+}
+
+for (const engine of ['byok', 'remote-cosyvoice']) {
+  test(engine + ' updates the consent and secret controls without triggering extra saves', async t => {
+    notifyOnProgrammaticChange(t);
+    const { plugin, field } = consentFixture(engine);
+    const consent = field('Allow online processing');
+    await field(engine === 'byok' ? 'Speech endpoint' : 'Remote CosyVoice endpoint').change('https://new.example.org/tts');
+    assert.equal(consent.value, false);
+    assert.equal(field('API secret').value, '');
+    assert.equal(plugin.saved.length, 1);
+    assert.equal(plugin.sessionId, 2);
+    assert.equal(engine === 'byok' ? plugin.saved[0].byokProfile.consent : plugin.saved[0].remoteConsent, engine === 'byok' ? '' : false);
+  });
+
+  test(engine + ' ignores callbacks from a replaced or closed settings panel', async () => {
+    const { plugin, tab, field } = consentFixture(engine);
+    const oldConsent = field('Allow online processing'), oldSecret = field('API secret');
+    const oldEndpoint = field(engine === 'byok' ? 'Speech endpoint' : 'Remote CosyVoice endpoint');
+    await oldConsent.change(false);
+    tab.display();
+    const restored = JSON.stringify(plugin.settings);
+    await oldConsent.change(true);
+    await oldSecret.change('outdated-key');
+    await oldEndpoint.change('https://outdated.example.org/tts');
+    assert.equal(JSON.stringify(plugin.settings), restored);
+    const newConsent = field('Allow online processing');
+    tab.hide();
+    await newConsent.change(true);
+    assert.equal(JSON.stringify(plugin.settings), restored);
+    assert.equal(plugin.saved.length, 1);
+  });
+}
+
+test('incomplete BYOK gives one notice without a write; explicit approval and revocation each save once', async t => {
+  notifyOnProgrammaticChange(t);
+  const { plugin, field } = consentFixture('byok');
+  const consent = field('Allow online processing');
+  await field('Speech endpoint').change('https://new.example.org/tts');
+  const writes = plugin.saved.length, notices = controlNotices.length;
+  consent.value = true;
+  await consent.change(true);
+  assert.equal(controlNotices.length, notices + 1);
+  assert.equal(consent.value, false);
+  assert.equal(plugin.saved.length, writes);
+  await field('API secret').change('replacement-key');
+  assert.equal(plugin.settings.byokProfile.consent, '');
+  assert.equal(plugin.saved.length, writes + 1);
+  consent.value = true;
+  await consent.change(true);
+  assert.ok(plugin.settings.byokProfile.consent);
+  assert.equal(plugin.saved.length, writes + 2);
+  consent.value = false;
+  await consent.change(false);
+  assert.equal(plugin.settings.byokProfile.consent, '');
+  assert.equal(plugin.saved.length, writes + 3);
+});
+
+test('a BYOK provider switch invalidates the old controls before saving finishes', async () => {
+  const { plugin, tab, field } = consentFixture('byok');
+  const consent = field('Allow online processing'), secret = field('API secret');
+  let finish;
+  const pending = new Promise(resolve => { finish = resolve; });
+  plugin.saveData = async () => { await pending; };
+  const changing = field('API type').change('openai-realtime');
+  assert.equal(plugin.settings.byokProfile.provider, 'openai-realtime');
+  assert.equal(plugin.settings.byokProfile.secretName, '');
+  assert.equal(plugin.settings.byokProfile.consent, '');
+  const late = [secret.change('obsolete-key'), consent.change(true)];
+  tab.hide();
+  finish();
+  await Promise.all([changing, ...late]);
+  assert.equal(plugin.settings.byokProfile.secretName, '');
+  assert.equal(plugin.settings.byokProfile.consent, '');
+  assert.equal(tab.engineControls, null);
+  tab.display();
+  await field('API secret').change('new-profile-key');
+  assert.equal(plugin.settings.byokProfile.consent, '');
+  await field('Allow online processing').change(true);
+  assert.ok(plugin.settings.byokProfile.consent);
+});
+
+test('BYOK never reads a key or contacts a service for HTTP or a stale permission', async () => {
+  const { plugin, field } = consentFixture('byok');
+  let reads = 0, requests = 0;
+  plugin.app.secretStorage.getSecret = () => { reads++; return 'test-only'; };
+  const run = () => actualServices.synthesizeOnlineChunk('Public sample.', plugin.settings, plugin.app,
+    async () => { requests++; throw new Error('Unexpected request'); });
+  await field('Speech endpoint').change('http://127.0.0.1:8880/v1/audio/speech');
+  await field('API secret').change('sample-key');
+  await field('Allow online processing').change(true);
+  assert.equal(plugin.settings.byokProfile.consent, '');
+  await assert.rejects(run(), /HTTPS/);
+  await field('Speech endpoint').change('https://new.example.org/v1/audio/speech');
+  await field('API secret').change('sample-key');
+  await assert.rejects(run(), /confirm/);
+  assert.equal(reads, 0);
+  assert.equal(requests, 0);
+});
+
+for (const engine of ['mimo', 'azure', 'openrouter']) {
+  test(engine + ' ignores consent and secret events after leaving the engine', async () => {
+    const { plugin, tab, field } = consentFixture(engine);
+    const permission = field('Allow online processing'), secret = field('API secret');
+    plugin.settings.speechEngine = 'system';
+    tab.display();
+    const before = JSON.stringify(plugin.settings);
+    await permission.change(true);
+    await secret.change('obsolete-key');
+    assert.equal(JSON.stringify(plugin.settings), before);
+    assert.equal(plugin.saved.length, 0);
+  });
+}
+
 test('BYOK configuration changes clear consent and visible secret selection', async () => {
   const profile = grantByokConsent(normalizeByokProfile({ secretName: 'speech-key' }));
   const plugin = fixture({ speechEngine: 'byok', byokProfile: profile });
