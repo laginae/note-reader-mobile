@@ -1,16 +1,14 @@
 # Cozy Read Aloud Mobile
 
-本轮真机测试清单：[按步骤测试](docs/mobile-test-checklist.zh-CN.md) · [公开示例笔记](docs/mobile-public-sample.md)。当前版本的 iPhone、iPad 和 Android 验收仍待完成，后台播放仍为实验性、默认关闭。
-
 [English](README.md) | [简体中文](README.zh-CN.md)
 
-在 Obsidian 手机或平板上朗读笔记、PDF 与本地 HTML。新安装直接使用日常朗读，需要明确公式和表格列名时再选“阅读内容 → 学术精读”。
+**在手机或平板上听 Obsidian 笔记、PDF 和本地 HTML。**
 
-**小目录，也能控制朗读。** 在迷你目录中定位章节，通过“目录选项”开始朗读，再用顶栏暂停或继续，不必打开主播放栏；触屏控制保持可见。[查看这一流程的桌面演示](https://github.com/laginae/note-reader-cosyvoice/blob/main/README.zh-CN.md#用迷你目录控制朗读)。这不是手机实录，当前版本真机验证仍待完成。
+选一段文字听，或在迷你目录里选一节开始朗读。想换个地方接着听，先暂停，拖动进度条看看附近的文字，再点继续。
 
-**原名 Note and PDF Voice Reader for Mobile。** 仅名称变更，已有设置保留，可直接更新，无需重新安装。
+[用 OpenAI 朗读（实验性）](#openai-realtime) · [安装与开始](#安装与开始) · [2.0 更新说明](docs/release-2.0.0.md)
 
-**2.0.0 更新：** 暂停后可拖动全文进度预览段落，选好位置再继续。支持重听当前小段和为选中文字设置读音。自动跟随与后台播放仍为实验性功能，默认关闭。[更新及限制](docs/release-2.0.0.md) · [0.9.3 的高亮恢复](docs/release-0.9.3.md) · [0.9.2 的 PDF 过滤与缓存续听](docs/release-0.9.2.md)。
+自动跟随和后台播放仍为实验性功能，默认关闭。[设备兼容性](#真机验证)
 
 ## 操作演示
 
@@ -38,13 +36,67 @@
 
 </details>
 
+## 安装与开始
+
+1. **安装插件。** 请先备份仓库。在 Obsidian 1.11.4 或更高版本中打开「设置 → 第三方插件 → 浏览」，搜索并启用 [Cozy Read Aloud Mobile](https://community.obsidian.md/plugins/note-reader-mobile)。
+2. **选一个音色。** 已有 OpenAI API 额度，可以试用 [OpenAI Realtime](#openai-realtime)。如果只想先听一段，保留默认的设备系统语音即可，不需要密钥。
+3. **开始听。** 打开笔记或能选中文字的 PDF，点标题栏的朗读图标，再点播放。只想听一段，就先选中文字，展开播放器，点**朗读选中文字**。
+
+如需浏览和朗读本地 HTML 文件，请另外安装并启用 **HTML Reader**。请避免在同一仓库同时启动桌面版和移动版朗读。
+
+**原名 Note and PDF Voice Reader for Mobile。** 仅名称变更，已有设置保留，可直接更新，无需重新安装。
+
+## 在线服务配置
+
+### OpenAI Realtime
+
+**已有 OpenAI API 额度？** 先在 [API 账单页](https://platform.openai.com/settings/organization/billing/overview)确认额度属于哪个组织，再为该组织的项目[创建 API 密钥](https://platform.openai.com/api-keys)。
+
+符合条件的 ChatGPT Pro 或 Business 用户可以[领取 API 额度](https://help.openai.com/en/articles/20001626-api-credits-benefit-for-eligible-chatgpt-subscriptions)，用于 Realtime 朗读。ChatGPT 订阅和 API 分开计费。即使已登录 ChatGPT，插件也需要单独的 API 密钥。
+
+**切换前请注意：** 移动版只保留一组自定义语音 API 配置。如果已经在用其他接口，先记下原来的服务地址、模型和音色。切换接口会解除密钥关联并清除授权，但不会删除 Obsidian 中保存的密钥。
+
+1. 在「设置 → Cozy Read Aloud Mobile → 语音引擎」中，将**朗读方式**设为**在线语音**，**语音服务**选**自定义语音 API (BYOK)**。
+2. 在**接口类型**中选 **OpenAI Realtime (experimental)**。保留预设地址和模型 `gpt-realtime-2.1-mini`，音色可以先试 `coral`。
+3. 在 **API 秘密**中通过 Obsidian 秘密存储保存并选择密钥。核对目标地址为 `api.openai.com`，了解费用与隐私提示后，开启**允许在线处理**。
+4. 点**测试朗读**。试听只发送界面上的示例短句，不读取笔记，但可能消耗 API 额度。
+
+语音由 AI 生成。插件会将朗读文字分段发给 OpenAI，核对每段转写后才播放或导出 WAV。数字读法不一致也可能让朗读停下。此功能仍在实验中，尚未用真实 OpenAI 账户或移动真机验证；设备的跨域限制也可能阻止连接。[配置、费用与限制](docs/openai-realtime.zh-CN.md)
+
+**还在用旧版 Speech 接口？** OpenAI [计划于 2027 年 1 月 6 日停用](https://developers.openai.com/api/docs/deprecations) `tts-1`、`tts-1-hd` 和 `gpt-4o-mini-tts`。插件不会自动迁移。请按上面的步骤切换接口类型，不能只在 `/v1/audio/speech` 中更换模型名。第三方兼容服务的安排以各服务商为准。
+
+### 其他在线音色
+
+**小米 MiMo：** 在 [MiMo 控制台](https://platform.xiaomimimo.com/) 获取 API 密钥，通过 Obsidian 秘密选择器保存和关联，然后允许在线处理。默认使用**冰糖中文女声**，**白桦**仍可用于中文和英文，已有音色选择不变。采用保守的 200 字符分段，未确认完整生成时停止而不跳段。这是插件限制，不是官方公布的接口上限。价格和优惠可能变化，不承诺永久免费。详见 [官方语音合成指南](https://mimo.mi.com/docs/zh-CN/quick-start/usage-guide/audio/speech-synthesis-v2.5)。
+
+**OpenRouter：** 选择秘密、模型、音色，再允许处理。**Azure：** 还需填写 Speech 资源区域和云环境。请核对资源或服务商适用的隐私与保留政策；填写密钥不代表插件认证了“不训练”或“ZDR”。
+
+**其他自定义接口：** 可选 OpenAI 兼容语音接口、ElevenLabs 或 MiniMax。选择接口类型，核对地址、模型、音色 ID 和密钥后再授权。仅支持聊天的接口不能用于朗读。更改模型、音色或密钥后需要重新授权。
+
+BYOK 和远程 CosyVoice 使用 HTTPS、拒绝重定向、不携带 Cookie，不会退回绕过这些限制的方式。接口必须允许移动 WebView 的跨域请求（CORS），部分服务可能不可用，需以实际手机和接口验证为准。用户授权不是服务商隐私保证，撤销也不能收回已发送的文本。
+
+音色与接口参考：[OpenAI](https://developers.openai.com/api/docs/guides/text-to-speech)、[ElevenLabs](https://elevenlabs.io/docs/api-reference/text-to-speech/convert)、[MiniMax](https://platform.minimax.io/docs/api-reference/speech-t2a-http)。
+
+### 通过 OpenRouter 使用 ElevenLabs
+
+提供 Multilingual v2、Flash v2.5、Eleven v4 和 v4 Turbo，以及 George、Sarah、Daniel、Alice、Brian、Lily 六个音色，默认 Sarah，已有音色选择不变。以 MP3、正常语速合成，收听时在播放器调整倍速。仍强制 ZDR 并禁止数据收集，无可用路由时失败，不降低隐私限制。已于 2026-10-08 核对 [语音目录](https://openrouter.ai/api/v1/models?output_modalities=speech)和 [ZDR 端点列表](https://openrouter.ai/api/v1/endpoints/zdr)，价格与可用性可能变化。
+
+**费用估算：** 设置页会显示部分 ElevenLabs 和 MAI 模型的参考价、字符费用估算及官方价格链接。价格不是实时更新的，实际费用还可能包括重复合成、手续费和税费。
+
+**可选分段衔接：** 选择以上四个模型后，显示“ElevenLabs 高级选项”，其中“改善分段衔接”为默认关闭的实验功能。开启后，通过 `provider.options.elevenlabs` 发送当前朗读范围内的相邻句子，每侧最多 160 字符；不会读取选区外内容，也不使用历史请求。切换到其他模型时隐藏此项、不发送相关参数，但保留偏好。不上传云端发音词典，不自动添加表演标签；原文已有语音标签可能影响语气。参数依据 [OpenRouter 官方公告](https://openrouter.ai/blog/announcements/elevenlabs-on-openrouter/)，尚未进行付费试听，不保证改善效果。
+
+### 音色与快捷入口
+
+如有正在进行的朗读或导出，请先停止再试听。点**停止测试**可取消试听。自建服务通过 HTTPS 连接你的服务端，模型不在手机上运行。分段和预取参数位于播放设置的高级选项中。
+
+播放设置提供朗读右键菜单和 Editing Toolbar 扬声器图标的独立开关。图标默认朗读选中内容，也可改为从选区起点读到文档末尾；需启用 Editing Toolbar，且没有选区时不执行。
+
 ## 功能亮点
 
-- **阅读内容：** 新安装默认日常朗读，简表只报一次表头，有多个数值时补列名；可选学术精读。升级保留自定义选项，切换读法不改变音色或联网授权。OCR 在同一页提供[配套资源包和安装说明](docs/local-ocr.md)，不要求学术精读。[发布说明](docs/release-0.9.0.md)。
-- **0.8.4 公式与控制更新：** 统一使用核心库 0.3.0，简洁模式可选省略简单函数的 of，以及只读区间起点到终点。悬浮按钮可选 ±0.25x 倍速并提示当前值；鼠标右键音量步进单独开启，保留原有音色和默认读法。[发布说明](docs/release-0.8.4.md)。
-- **迷你目录控制播放：** 选定标题，在顶部“目录选项”中选择只读本节或从本节继续，再在同一面板暂停／继续。单击标题本身只定位；搜索、固定和播放控制无需打开主播放栏，触屏不需要双击手势。
+- **按章节听。** 在迷你目录中点标题只会跳转。要开始朗读，选中标题后点顶部的「目录选项」，选择只读本节或从这里继续。可以在同一面板搜索、固定目录、暂停和继续，无需双击或打开主播放栏。[查看桌面操作演示](https://github.com/laginae/note-reader-cosyvoice/blob/main/README.zh-CN.md#用迷你目录控制朗读)。
+- **日常朗读与学术精读。** 默认用日常朗读，简表通常只报一次表头，有多个数值时补列名。需要核对公式和表格时，在「阅读内容」中选择「学术精读」。切换读法不会更改音色或联网授权。[阅读设置说明](docs/release-0.9.0.md)
+- **按习惯调整。** 简洁模式可省略简单函数中的 of，或只读区间起点和终点。悬浮按钮可按 0.25 倍调整语速并显示当前值，鼠标右键调音量需单独开启。[公式和控制选项](docs/release-0.8.4.md)
 - **可选 OCR（实验性）：** 默认关闭、独立资源包、单页识别。扫描 PDF、PNG/JPEG/WebP 图片中的印刷文字可识别并校对后朗读；图片不上传，模型不随插件启动加载。iPhone/iPad/Android 真机验证仍待完成。[安装与测试说明](docs/local-ocr.md)。
-
 - **边看边听：** 触控播放条提供暂停、停止、倍速与当前音频进度控制。
 - **朗读段落高亮：** 在 Markdown 阅读/编辑视图、文本型 PDF 和可访问的本地 HTML Reader 视图中，以浅色标记当前段落。点击荧光笔图标，或在“播放设置 > 高亮朗读段落”中开关。这是段落级提示，不是逐字同步或自动滚动；无法可靠对应时不标记，修改原文后清除旧标记，不改动文件，也不额外向语音服务发送文字。
 - **编辑器菜单：** Markdown 实时预览和源码模式支持“从此处开始朗读”和“朗读选中内容”。移动端需由 Obsidian 打开编辑器菜单，不替换系统文字选择弹窗；PDF、HTML 和阅读视图仍使用原有工具栏。
@@ -56,21 +108,9 @@
 - **WAV 导出：** 明确确认后，将在线引擎的朗读范围保存为仓库内音频。
 - **隐私选择：** 默认系统语音，在线服务需要授权；没有开发者中转服务器或内置遥测。
 
-## 安装与开始
+### 术语读音
 
-1. 使用 Obsidian 1.11.4 或更高版本，并先备份仓库。
-2. 打开 **设置 → 第三方插件 → 浏览**，搜索 **Cozy Read Aloud Mobile**。
-3. 点击 **安装**，然后 **启用**。也可以打开[社区介绍页面](https://community.obsidian.md/plugins/note-reader-mobile)。
-4. 打开笔记或 PDF，点击朗读图标显示播放工具栏。
-5. 先尝试系统语音；也可以在插件设置中配置在线服务的秘密，并明确允许在线处理。
-
-如需浏览和朗读本地 HTML 文件，请另外安装并启用 **HTML Reader**。请避免在同一仓库同时启动桌面版和移动版朗读。
-
-### 音色与快捷入口
-
-设置先选择“朗读方式”（系统语音、在线语音、自建服务），在线方式再选服务商，保留已有配置。配置好秘密与音色、确认在线处理授权后，可点“测试朗读”，只使用固定短句，不读取笔记；在线测试可能计费。“停止测试”可取消试听，已有朗读或导出时不会抢占播放。移动端自建服务是连接你的 HTTPS 接口，不是在手机上运行本地模型。分段与预取参数收在播放页的高级选项中。
-
-播放设置提供朗读右键菜单和 Editing Toolbar 扬声器图标的独立开关。图标默认朗读选中内容，也可改为从选区起点读到文档末尾；需启用 Editing Toolbar，且没有选区时不执行。
+选中文字后可以设置读音，也可以在设置里批量添加读音规则，按行填写 `AI = 人工智能`。规则区分大小写、按字面匹配，不支持正则；较长术语优先，不递归替换。最多 100 条，术语最多 80 字符、读法最多 120 字符。规则保存在本地；在线引擎仍会收到替换后的朗读文本，但不会收到完整规则列表。原文件与原文定位保持不变，展开后的请求会按引擎限制再分段。规则也用于音频导出，下次朗读生效，不改动已合成的音频。
 
 ## 兼容性与测试
 
@@ -98,11 +138,15 @@
 
 ### 真机验证
 
+本轮真机测试清单：[按步骤测试](docs/mobile-test-checklist.zh-CN.md) · [公开示例笔记](docs/mobile-public-sample.md)。当前版本的 iPhone、iPad 和 Android 验收仍待完成。
+
 此前已有 iPhone 用户确认：全文朗读、选中文字起读、暂停/继续、停止、倍速及工具栏无遮挡，在其测试环境中正常。这是对较早版本的使用反馈，不代表后续每次更新均已完成完整真机验证。
 
 实际表现可能因设备、主题和 PDF 排版而异。大纲、脚注、HTML 朗读及音频导出仍需扩大真机测试范围，包括 iPad 和 Android；复杂 PDF 的部分排版可能存在问题。历史反馈及待验证场景见[真机检查清单](docs/mobile-validation.md)。
 
 **后台播放仍为实验性功能，默认关闭。** 切到后台或锁屏后，iOS 可能中断播放。iPhone/iPad 后台连续播放尚未通过真机验收；此选项仅适用于在线或自建服务音频，不适用于系统语音。
+
+此前版本：[0.9.3 的高亮恢复](docs/release-0.9.3.md) · [0.9.2 的 PDF 过滤与缓存续听](docs/release-0.9.2.md)。
 
 ## 当前功能
 
@@ -124,7 +168,7 @@
 - PDF 只读正文、保留原顺序或只读脚注
 - 本地 HTML 朗读，以及在线语音的确认式 WAV 导出
 - 默认使用设备系统语音，插件不会向在线 TTS 服务发送文本
-- 可选小米 MiMo、Azure Speech、OpenRouter TTS、HTTPS 远程 CosyVoice 和自定义语音 API（BYOK）
+- 可选 OpenAI Realtime（实验性）、小米 MiMo、Azure Speech、OpenRouter TTS、HTTPS 远程 CosyVoice 和其他自定义语音 API
 - 适合触控和竖屏的控制界面，可暂停、继续和跳转分段
 - 在线语音默认按需合成；可选提前准备下一小段，减少段间等待
 - 在线音频本地倍速、音量与当前已加载音频内定位
@@ -132,28 +176,6 @@
 - 在“朗读、目录与导出”中重听当前小段或设置选区读音。词典保存到插件设置，下次朗读生效；在线服务会收到替换后的文本。不要保存私人内容或密钥。
 - “播放设置”可选自然停顿，或在暂停满 30 秒后回听 1 或 2 秒（仅限同一可定位音频，手动跳转后除外）。两者默认关闭。主动启用预取时，1.5 倍速及以上可能为较慢的合成缩短过渡音频，增加请求和费用，仍只预取一份。
 - 分类设置、学术文本处理，以及不改变逻辑段编号的渐进式起读音频
-
-## 在线服务配置
-
-**价格参考：** OpenRouter 设置按所选模型显示已核对的 ElevenLabs、MAI 参考价、字符计费估算及官方价格链接。这是带核对日期的离线快照，不是实时报价。已记录的 ElevenLabs 优惠截止北京时间 2026-10-19 23:00；到期后打开设置，仅显示上次核对的原价并提示核实。其他模型不显示数值估算。重复合成、手续费及税费可能增加最终费用。
-
-**通过 OpenRouter 使用 ElevenLabs：** 提供 Multilingual v2、Flash v2.5、Eleven v4 和 v4 Turbo，以及 George、Sarah、Daniel、Alice、Brian、Lily 六个音色，默认 Sarah，已有音色选择不变。以 MP3、正常语速合成，收听时在播放器调整倍速。仍强制 ZDR 并禁止数据收集，无可用路由时失败，不降低隐私限制。已于 2026-10-08 核对 [语音目录](https://openrouter.ai/api/v1/models?output_modalities=speech)和 [ZDR 端点列表](https://openrouter.ai/api/v1/endpoints/zdr)，价格与可用性可能变化。
-
-**可选分段衔接：** 选择以上四个模型后，显示“ElevenLabs 高级选项”，其中“改善分段衔接”为默认关闭的实验功能。开启后，通过 `provider.options.elevenlabs` 发送当前朗读范围内的相邻句子，每侧最多 160 字符；不会读取选区外内容，也不使用历史请求。切换到其他模型时隐藏此项、不发送相关参数，但保留偏好。不上传云端发音词典，不自动添加表演标签；原文已有语音标签可能影响语气。参数依据 [OpenRouter 官方公告](https://openrouter.ai/blog/announcements/elevenlabs-on-openrouter/)，尚未进行付费试听，不保证改善效果。
-
-**本地术语读法：** 在“学术阅读”中开启，按行填写 `AI = 人工智能`。规则区分大小写、按字面匹配，不支持正则；较长术语优先，不递归替换。最多 100 条，术语最多 80 字符、读法最多 120 字符。规则保存在本地；在线引擎仍会收到替换后的朗读文本，但不会收到完整规则列表。原文件与原文定位保持不变，展开后的请求会按引擎限制再分段。规则也用于音频导出，下次朗读生效，不改动已合成的音频。
-
-**小米 MiMo：** 在 [MiMo 控制台](https://platform.xiaomimimo.com/) 获取 API 密钥，通过 Obsidian 秘密选择器保存和关联，然后允许在线处理。默认使用**冰糖中文女声**，**白桦**仍可用于中文和英文，已有音色选择不变。采用保守的 200 字符分段，未确认完整生成时停止而不跳段。这是插件限制，不是官方公布的接口上限。价格和优惠可能变化，不承诺永久免费。详见 [官方语音合成指南](https://mimo.mi.com/docs/zh-CN/quick-start/usage-guide/audio/speech-synthesis-v2.5)。
-
-**OpenRouter：** 选择秘密、模型、音色，再允许处理。**Azure：** 还需填写 Speech 资源区域和云环境。请核对资源或服务商适用的隐私与保留政策；填写密钥不代表插件认证了“不训练”或“ZDR”。
-
-**BYOK：** 支持一个当前配置，类型包括 OpenAI 兼容语音接口、ElevenLabs、MiniMax，以及实验性 OpenAI Realtime。填写地址、模型、音色 ID 和秘密引用后，需要明确确认传输、计费、训练及保留风险。修改地址或服务商会清除秘密引用和授权，但不会删除已保存的秘密；修改模型、音色和秘密引用也需重新授权。仅支持聊天的接口不能当作语音接口使用。
-
-OpenAI 兼容示例默认音色为 `coral`。[OpenAI 公告](https://developers.openai.com/api/docs/deprecations)称其 `gpt-4o-mini-tts` 模型将于 2027 年 1 月 6 日停用，设置会提醒受影响的官方配置。请单独选择 **OpenAI Realtime（实验性）**，重新选择秘密并授权；不能只在旧 Speech 配置中替换模型名，也不会自动迁移。每段独立缓冲，核对生成转写后才播放或导出 WAV；数字读法差异也可能被拦截。真实账户、CORS 及移动真机验证尚待完成，不保证更快或音频逐字无误。[配置与限制](docs/openai-realtime.zh-CN.md)。其他兼容服务的模型和音色由各自提供商决定。
-
-BYOK 和远程 CosyVoice 使用 HTTPS、拒绝重定向、不携带 Cookie，不会退回绕过这些限制的方式。接口必须允许移动 WebView 的跨域请求（CORS），部分服务可能不可用，需以实际手机和接口验证为准。用户授权不是服务商隐私保证，撤销也不能收回已发送的文本。
-
-音色与接口参考：[OpenAI](https://developers.openai.com/api/docs/guides/text-to-speech)、[ElevenLabs](https://elevenlabs.io/docs/api-reference/text-to-speech/convert)、[MiniMax](https://platform.minimax.io/docs/api-reference/speech-t2a-http)。
 
 ## 隐私边界
 

@@ -2,13 +2,13 @@
 
 [English](README.md) | [简体中文](README.zh-CN.md)
 
-Read Markdown notes, text-based PDFs and local HTML in Obsidian on your phone or tablet. New installs start directly in Everyday reading; choose **Reading content → Academic detail** for explicit formulas and row labels.
+**Listen to your Obsidian notes, PDFs and local HTML files on a phone or tablet.**
 
-**Read from a compact mini outline.** Navigate chapters, start a section from **Outline options**, and pause/resume in the outline header without opening the main playback bar. Touch controls stay visible. [See the desktop walkthrough of this workflow](https://github.com/laginae/note-reader-cosyvoice#read-from-the-mini-outline); it is not a phone recording, and current-release physical-device validation remains pending.
+Select a passage or start a chapter from the mini outline. To find another spot, pause and drag the timeline to preview the text before you resume.
 
-**Formerly Note and PDF Voice Reader for Mobile.** Same plugin, new name. Your settings and update path remain unchanged; no reinstall is required.
+[Use OpenAI (experimental)](#openai-realtime) · [Install and start](#install-and-start) · [What's new in 2.0](docs/release-2.0.0.md)
 
-**2.0.0:** Pause, drag the timeline to preview a passage, then resume from there. Replay a short passage or set the pronunciation of a selected term. Auto-follow and background playback are experimental and off by default. [Changes and limitations](docs/release-2.0.0.md) · [Highlight recovery in 0.9.3](docs/release-0.9.3.md) · [PDF filtering and cached resume in 0.9.2](docs/release-0.9.2.md).
+Auto-follow and background playback are experimental and off by default. [Device compatibility](#device-validation)
 
 ## Quick Demos
 
@@ -36,13 +36,67 @@ This earlier demo shows the full outline dialog, still available from the **Open
 
 </details>
 
+## Install and Start
+
+1. **Install the plugin.** Back up your vault first. In Obsidian 1.11.4 or later, open **Settings → Community plugins → Browse**, then install and enable [Cozy Read Aloud Mobile](https://community.obsidian.md/plugins/note-reader-mobile).
+2. **Choose a voice.** Have OpenAI API credits? Try [OpenAI Realtime](#openai-realtime). To listen without a key, keep the default device voice.
+3. **Listen.** Open a note or a PDF with selectable text, tap the reader icon in the header and press Play. For just one passage, select it, expand the player and tap **Read selection**.
+
+To browse and read local HTML files, install and enable **HTML Reader** as well. Avoid starting the desktop and mobile reader plugins at the same time in one vault.
+
+**Formerly Note and PDF Voice Reader for Mobile.** Same plugin, new name. Your settings and update path remain unchanged; no reinstall is required.
+
+## Online Setup
+
+### OpenAI Realtime
+
+**Already have OpenAI API credits?** Check which organization holds them in [API billing](https://platform.openai.com/settings/organization/billing/overview), then [create an API key](https://platform.openai.com/api-keys) for a project in that organization.
+
+Eligible ChatGPT Pro and Business subscribers can [claim API credits](https://help.openai.com/en/articles/20001626-api-credits-benefit-for-eligible-chatgpt-subscriptions) and use them for Realtime. ChatGPT subscriptions and API usage are billed separately. You still need an API key, even if you're signed in to ChatGPT.
+
+**Before switching:** Mobile keeps one custom speech API configuration. If you already use one, note its endpoint, model and voice first. Switching API types clears the key selection and permission, but doesn't delete the key from Obsidian.
+
+1. In **Settings → Cozy Read Aloud Mobile → Engine**, set **Reading method** to **Online speech** and **Speech service** to **Custom speech API (BYOK)**.
+2. Set **API type** to **OpenAI Realtime (experimental)**. Keep the preset endpoint and `gpt-realtime-2.1-mini` model. Try the default `coral` voice first.
+3. Under **API secret**, store and select your key in Obsidian's secret storage. Check that the destination is `api.openai.com`, review the costs and privacy notice, then turn on **Allow online processing**.
+4. Tap **Test voice**. This sends only the sample on screen, not your note. The test may use API credits.
+
+The voice is AI-generated. The plugin sends text to OpenAI in segments and checks each returned transcript before playback or WAV export. Differences in how numbers are spoken can stop playback. This experimental integration hasn't been tested with a live OpenAI account or on a physical mobile device. Your device's cross-origin restrictions may also block the connection. [Setup, costs and limitations](docs/openai-realtime.md)
+
+**Already using the Speech API?** OpenAI [plans to retire](https://developers.openai.com/api/docs/deprecations) `tts-1`, `tts-1-hd` and `gpt-4o-mini-tts` on January 6, 2027. The plugin does not migrate existing settings. Follow the steps above to switch API types. Changing the model name on `/v1/audio/speech` alone won't work. Third-party services set their own schedules.
+
+### Other online voices
+
+**Xiaomi MiMo:** create a key in the [MiMo console](https://platform.xiaomimimo.com/), select its Obsidian secret, and enable processing. The default voice is **冰糖 (Bing Tang, Chinese female)**; **白桦 (Bai Hua)** remains available for Chinese and English, and existing voice choices are preserved. MiMo uses conservative 200-character chunks and rejects incomplete generation instead of silently advancing. This is a client-side limit, not an advertised provider maximum. Pricing/promotions may change; no permanent free-service guarantee is made. See the [official synthesis guide](https://mimo.mi.com/docs/en-US/quick-start/usage-guide/audio/speech-synthesis-v2.5).
+
+**OpenRouter:** choose a secret, model and voice, then enable processing. **Azure:** also set the Speech resource region and cloud. Check your resource/provider privacy and retention settings; the plugin does not certify a service as no-training or ZDR merely because a key is configured.
+
+**Other custom speech APIs:** Choose OpenAI-compatible speech, ElevenLabs or MiniMax. Check the endpoint, model, voice ID and selected key before you authorize the service. A chat-only endpoint won't work. Changing the model, voice or key requires fresh consent.
+
+Custom BYOK and remote CosyVoice requests use HTTPS, reject redirects, omit cookies and have no unsafe fallback. The service must allow requests from the mobile WebView (CORS); some endpoints may be unavailable. Test your actual device and endpoint. An authorization checkbox is not a provider privacy guarantee, and revocation cannot recall already-sent text.
+
+Voice/API references: [OpenAI speech](https://developers.openai.com/api/docs/guides/text-to-speech), [ElevenLabs](https://elevenlabs.io/docs/api-reference/text-to-speech/convert), [MiniMax](https://platform.minimax.io/docs/api-reference/speech-t2a-http).
+
+### ElevenLabs via OpenRouter
+
+Choose Multilingual v2, Flash v2.5, Eleven v4 or v4 Turbo, with Sarah as the default and George, Daniel, Alice, Brian and Lily also available. Existing saved voice choices are preserved. Audio uses MP3 at normal synthesis speed; adjust playback speed in the player. ZDR and denial of data collection remain mandatory; an unavailable route fails without relaxing privacy. The [speech catalog](https://openrouter.ai/api/v1/models?output_modalities=speech) and [ZDR endpoint list](https://openrouter.ai/api/v1/endpoints/zdr) were checked on 2026-10-08. Prices and availability can change.
+
+**Pricing:** Settings show dated unit prices, estimates by character count and official pricing links for selected ElevenLabs and MAI models. These are not live quotes. Repeat synthesis, fees and taxes can affect the final cost.
+
+**Optional continuity:** these four models show an ElevenLabs advanced section with an experimental, default-off continuity toggle. It sends only neighboring sentences within the current reading range, up to 160 characters per side, through `provider.options.elevenlabs`; it never reads outside a selected range or uses request history. Other models hide the option and receive no context parameters, while the saved preference is retained. No cloud pronunciation dictionary or automatic performance tags are added. Source audio tags may affect delivery. Parameter support follows the [OpenRouter announcement](https://openrouter.ai/blog/announcements/elevenlabs-on-openrouter/); paid listening tests have not been performed, so improved sound is not guaranteed.
+
+### Voice and shortcut options
+
+Stop any active reading or export before testing a voice. Use **Stop test** to cancel. Self-hosted speech uses your HTTPS endpoint, not a model running on the phone. Advanced chunk and prefetch controls are under Playback.
+
+Playback settings offer independent switches for the editor reading menu and the optional Editing Toolbar speaker icon. The icon defaults to selected text, with an option to read from the selection to the document end. It requires a selection and an enabled Editing Toolbar plugin.
+
 ## Highlights
 
-- **Reading content:** Everyday is the default for new installs, with brief formulas and headers once for simple tables. Choose Academic detail or retain your previous Custom preferences. The [optional OCR pack and guide](docs/local-ocr.md) are independent of reading style. [Release notes](docs/release-0.9.0.md).
-- **0.8.4 formula and control update:** shared Core 0.3.0 adds optional connector-free simple functions and range-only interval speech in concise style. Optional floating 0.25x speed steps report the current rate; secondary-mouse volume steps are separately opt-in. Existing voices and defaults are preserved. [Release notes](docs/release-0.8.4.md).
-- **Mini outline playback:** choose a heading, use the top **Outline options** to read that section or continue from it, then pause/resume in the same panel. Tapping a title alone only navigates. Search and pin the outline without opening the main playback bar; no double-tap gesture is required.
+- **Listen by chapter.** Tap a heading in the mini outline to navigate. To start listening, choose a heading and use **Outline options** to read just that section or keep going. Search, pin the outline, pause and resume without opening the main player or double-tapping. [Watch the desktop walkthrough](https://github.com/laginae/note-reader-cosyvoice#read-from-the-mini-outline).
+- **Everyday or academic reading.** Everyday is the default. It reads simple table headers once and adds column labels when needed. For more detail about formulas and tables, choose **Reading content → Academic detail**. This won't change your voice or online permissions. [Reading options](docs/release-0.9.0.md)
+- **Adjust the reading style and speed.** In concise mode, skip “of” in simple functions or hear just the endpoints of an interval. Optional floating controls change speed in 0.25x steps and show the new rate. Right-click volume adjustment is a separate option. [Formula and playback options](docs/release-0.8.4.md)
 - **Optional OCR (experimental):** off by default, with a separately installed resource pack and single-page recognition. Read printed text in scanned PDFs and PNG/JPEG/WebP after editing the preview. No image upload, no model load at startup. Physical iPhone/iPad/Android validation is pending. [Setup and device checklist](docs/local-ocr.md).
-
 - **Read beside your document:** touch-sized controls with pause, Stop, speed and current-audio seeking.
 - **Passage highlighting:** a soft highlight marks the current passage in Markdown reading/editing views, text-based PDFs and accessible local HTML Reader views. Toggle the highlighter icon or **Playback > Highlight reading passage**. This is passage-level, not word timing or automatic scrolling. Uncertain matches are left unmarked; changing the source clears stale marks. Highlighting does not modify files or send extra text to speech providers.
 - **Editor menu:** Markdown Live Preview/Source context menus offer Read aloud from here and Read selected text. Mobile availability depends on Obsidian exposing its editor menu; the system selection popup is not replaced. Existing toolbar actions remain available for PDF, HTML and reading views.
@@ -54,21 +108,13 @@ This earlier demo shows the full outline dialog, still available from the **Open
 - **WAV export:** save an online-engine reading range to the vault after explicit confirmation.
 - **Privacy choices:** device speech by default; optional online providers require permission. No developer relay server or built-in telemetry.
 
-## Install and Start
+### Pronunciation and formulas
 
-1. Use Obsidian 1.11.4 or later and back up your vault.
-2. Open **Settings → Community plugins → Browse** and search for **Cozy Read Aloud Mobile**.
-3. Select **Install**, then **Enable**. You can also open the [community listing](https://community.obsidian.md/plugins/note-reader-mobile).
-4. Open a note or PDF and tap the reader icon to show the playback toolbar.
-5. Start with device system speech, or choose an online engine in the plugin settings and explicitly enable processing after configuring its secret.
+Select a term to correct its pronunciation, or add rules in settings, such as `AI = artificial intelligence`, one per line. Rules are case-sensitive literal matches (not regex), longest match first, without recursive replacement. Up to 100 rules are stored locally; each term is limited to 80 characters and each pronunciation to 120. Online engines receive the substituted speech text, not the rule list. Source documents and original reading positions are preserved; expanded requests are split to respect engine limits. These rules also apply to export. Rules take effect next session; edited rules do not change already-prepared audio.
 
-To browse and read local HTML files, install and enable **HTML Reader** as well. Avoid starting the desktop and mobile reader plugins at the same time in one vault.
+**Formula style:** concise reads `r_t` as "r t", `r_{t+1}` as "r t plus 1", and `x_{i,j}` as "x i j". Verbose style retains "subscript"; compound indices keep structural cues. Markdown, local HTML and PDF share this conversion, with smart-mode omission unchanged. Changes apply to the next reading session, not audio already synthesized.
 
-### Voice and shortcut options
-
-Settings separate **Reading method** (System speech / Online speech / Self-hosted service) from the online provider. Existing configurations are preserved. Configure the secret and voice, review the processing permission, then use **Test voice** for a fixed sample that never reads your notes. Online tests may incur charges. **Stop test** cancels the test; it does not replace an ongoing reading or export. Self-hosted speech uses your HTTPS endpoint, not a model running on the phone. Advanced chunk and prefetch controls are collapsed in Playback settings.
-
-Playback settings offer independent switches for the editor reading menu and the optional Editing Toolbar speaker icon. The icon defaults to selected text, with an option to read from the selection to the document end. It requires a selection and an enabled Editing Toolbar plugin.
+Concise short labels include `\widehat q` / `\hat q` as "q hat", `\widetilde{x}` as "x tilde", `\ddot{x}` as "x double dot", `x'` / `x^{\prime}` as "x prime", `q^{\ast}` as "q star", `A^{\top}` as "A transpose", and `\vec{x}` as "vector x". Chinese formula speech uses Chinese vector/transpose labels. Indices stay ordered: `\widehat{q}_t` becomes "q hat t"; `\bar{x}_{i,j}` becomes "x bar i j". No estimate, derivative or optimum is inferred, and ordinary `A^T` remains a power. Verbose style and complex-formula protection are unchanged. PDF prime glyphs and superscripts need reliable text/font/position evidence; arbitrary accent layouts are not reconstructed.
 
 ## Compatibility and Testing
 
@@ -104,6 +150,8 @@ Compatibility can vary by device, theme and PDF layout. Outlines, footnotes, HTM
 
 **Background playback is experimental and off by default.** iOS may interrupt playback when the app is in the background or the screen is locked. iPhone/iPad background continuity has not yet passed physical-device testing; the option applies only to online/self-hosted audio, not system speech.
 
+Previous releases: [Highlight recovery in 0.9.3](docs/release-0.9.3.md) · [PDF filtering and cached resume in 0.9.2](docs/release-0.9.2.md).
+
 ## Current capabilities
 
 ### Phone controls
@@ -124,7 +172,7 @@ On phones, opening the reading bar temporarily keeps the current pane's native t
 - Body-only, original-order or footnotes-only PDF reading
 - Local HTML reading and confirmed WAV export for online speech engines
 - Device system speech with no text sent by the plugin to an online TTS service
-- Optional Xiaomi MiMo, Microsoft Azure Speech, OpenRouter TTS, HTTPS remote CosyVoice and a custom speech API (BYOK)
+- Optional OpenAI Realtime (experimental), Xiaomi MiMo, Microsoft Azure Speech, OpenRouter TTS, remote CosyVoice over HTTPS and other custom speech APIs
 - Touch-sized controls, vertical layouts, pause/resume, and chunk navigation
 - Online synthesis is on demand by default; optional one-part lookahead reduces gaps
 - Local online-audio playback speed, volume and seeking within the currently loaded audio
@@ -132,32 +180,6 @@ On phones, opening the reading bar temporarily keeps the current pane's native t
 - Replay the current part or set a pronunciation under **Reading, outline and export**. Rules are stored in plugin settings for future readings. Online services receive substituted text. Never save private text or credentials in the dictionary.
 - Optional natural pauses and 1- or 2-second rewind after pauses of at least 30 seconds are off by default. Rewind requires the same seekable audio and no manual seek. With prefetch enabled, at 1.5x or faster slow preparation may shorten transitions and increase requests and costs. Only one future part is prefetched.
 - Categorized settings, academic text handling and progressive opening audio within logical chunks
-
-## Online Setup
-
-**Price references:** OpenRouter settings show dated prices for verified ElevenLabs and MAI presets, character-based cost estimates and an official-pricing link. These are offline snapshots, not live quotes. The recorded ElevenLabs offer ends on October 19, 2026 at 15:00 UTC; settings opened afterward show only the last checked list price and a reminder to verify it. Other models show no numeric estimate. Repeat synthesis, fees and taxes can increase the final cost.
-
-**ElevenLabs via OpenRouter:** choose Multilingual v2, Flash v2.5, Eleven v4 or v4 Turbo, with Sarah as the default and George, Daniel, Alice, Brian and Lily also available. Existing saved voice choices are preserved. Audio uses MP3 at normal synthesis speed; adjust playback speed in the player. ZDR and denial of data collection remain mandatory; an unavailable route fails without relaxing privacy. The [speech catalog](https://openrouter.ai/api/v1/models?output_modalities=speech) and [ZDR endpoint list](https://openrouter.ai/api/v1/endpoints/zdr) were checked on 2026-10-08. Prices and availability can change.
-
-**Optional continuity:** these four models show an ElevenLabs advanced section with an experimental, default-off continuity toggle. It sends only neighboring sentences within the current reading range, up to 160 characters per side, through `provider.options.elevenlabs`; it never reads outside a selected range or uses request history. Other models hide the option and receive no context parameters, while the saved preference is retained. No cloud pronunciation dictionary or automatic performance tags are added. Source audio tags may affect delivery. Parameter support follows the [OpenRouter announcement](https://openrouter.ai/blog/announcements/elevenlabs-on-openrouter/); paid listening tests have not been performed, so improved sound is not guaranteed.
-
-**Local term pronunciations:** in Academic settings, enable rules such as `AI = artificial intelligence`, one per line. Rules are case-sensitive literal matches (not regex), longest match first, without recursive replacement. Up to 100 rules are stored locally; each term is limited to 80 characters and each pronunciation to 120. Online engines receive the substituted speech text, not the rule list. Source documents and original reading positions are preserved; expanded requests are split to respect engine limits. These rules also apply to export. Rules take effect next session; edited rules do not change already-prepared audio.
-
-**Formula style:** concise reads `r_t` as "r t", `r_{t+1}` as "r t plus 1", and `x_{i,j}` as "x i j". Verbose style retains "subscript"; compound indices keep structural cues. Markdown, local HTML and PDF share this conversion, with smart-mode omission unchanged. Changes apply to the next reading session, not audio already synthesized.
-
-Concise short labels include `\widehat q` / `\hat q` as "q hat", `\widetilde{x}` as "x tilde", `\ddot{x}` as "x double dot", `x'` / `x^{\prime}` as "x prime", `q^{\ast}` as "q star", `A^{\top}` as "A transpose", and `\vec{x}` as "vector x". Chinese formula speech uses Chinese vector/transpose labels. Indices stay ordered: `\widehat{q}_t` becomes "q hat t"; `\bar{x}_{i,j}` becomes "x bar i j". No estimate, derivative or optimum is inferred, and ordinary `A^T` remains a power. Verbose style and complex-formula protection are unchanged. PDF prime glyphs and superscripts need reliable text/font/position evidence; arbitrary accent layouts are not reconstructed.
-
-**Xiaomi MiMo:** create a key in the [MiMo console](https://platform.xiaomimimo.com/), select its Obsidian secret, and enable processing. The default voice is **冰糖 (Bing Tang, Chinese female)**; **白桦 (Bai Hua)** remains available for Chinese and English, and existing voice choices are preserved. MiMo uses conservative 200-character chunks and rejects incomplete generation instead of silently advancing. This is a client-side limit, not an advertised provider maximum. Pricing/promotions may change; no permanent free-service guarantee is made. See the [official synthesis guide](https://mimo.mi.com/docs/en-US/quick-start/usage-guide/audio/speech-synthesis-v2.5).
-
-**OpenRouter:** choose a secret, model and voice, then enable processing. **Azure:** also set the Speech resource region and cloud. Check your resource/provider privacy and retention settings; the plugin does not certify a service as no-training or ZDR merely because a key is configured.
-
-**BYOK:** one active configuration supports OpenAI-compatible speech, ElevenLabs, MiniMax or experimental OpenAI Realtime. Fill in the endpoint, model, voice ID and secret reference, then explicitly confirm transmission, billing, training and retention risks. Changing the endpoint/provider clears the secret reference and consent without deleting the stored secret. Model, voice and secret-reference changes require renewed consent. Chat-only endpoints are not speech endpoints.
-
-The OpenAI-compatible example uses the `coral` voice. OpenAI has announced that `gpt-4o-mini-tts` will shut down on January 6, 2027; settings warn affected official profiles. Select **OpenAI Realtime (experimental)** separately, re-select a secret and authorize it; do not just replace the old Speech model ID. Existing settings are not migrated. Each segment is buffered and its generated transcript checked before playback or WAV export; wording differences in numbers can cause rejection. Live OpenAI account, CORS and mobile-device validation are still pending; no latency or verbatim audio guarantee is made. [Setup and limitations](docs/openai-realtime.md) · [OpenAI's deprecation notice](https://developers.openai.com/api/docs/deprecations). Other compatible services control their own model and voice availability.
-
-Custom BYOK and remote CosyVoice requests use HTTPS, reject redirects, omit cookies and have no unsafe fallback. The service must allow requests from the mobile WebView (CORS); some endpoints may be unavailable. Test your actual device and endpoint. An authorization checkbox is not a provider privacy guarantee, and revocation cannot recall already-sent text.
-
-Voice/API references: [OpenAI speech](https://developers.openai.com/api/docs/guides/text-to-speech), [ElevenLabs](https://elevenlabs.io/docs/api-reference/text-to-speech/convert), [MiniMax](https://platform.minimax.io/docs/api-reference/speech-t2a-http).
 
 ## Privacy
 
