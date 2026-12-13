@@ -48,6 +48,22 @@
 
 ## 在线服务配置
 
+### 小米 MiMo
+
+在 [MiMo 控制台](https://platform.xiaomimimo.com/) 获取 API 密钥，通过 Obsidian 秘密选择器保存和关联，然后允许在线处理。默认使用**冰糖中文女声**，**白桦**仍可用于中文和英文，已有音色选择不变。采用保守的 200 字符分段，未确认完整生成时停止而不跳段。这是插件限制，不是官方公布的接口上限。价格和优惠可能变化，不承诺永久免费。详见 [官方语音合成指南](https://mimo.mi.com/docs/zh-CN/quick-start/usage-guide/audio/speech-synthesis-v2.5)。
+
+### OpenRouter
+
+在「语音服务」中选择 **OpenRouter**，选择已保存的 API 密钥、模型和音色，再开启**允许在线处理**。
+
+#### 通过 OpenRouter 使用 ElevenLabs
+
+提供 Multilingual v2、Flash v2.5、Eleven v4 和 v4 Turbo，以及 George、Sarah、Daniel、Alice、Brian、Lily 六个音色，默认 Sarah，已有音色选择不变。以 MP3、正常语速合成，收听时在播放器调整倍速。仍强制 ZDR 并禁止数据收集，无可用路由时失败，不降低隐私限制。已于 2026-10-08 核对 [语音目录](https://openrouter.ai/api/v1/models?output_modalities=speech)和 [ZDR 端点列表](https://openrouter.ai/api/v1/endpoints/zdr)，价格与可用性可能变化。
+
+**费用估算：** 设置页会显示部分 ElevenLabs 和 MAI 模型的参考价、字符费用估算及官方价格链接。价格不是实时更新的，实际费用还可能包括重复合成、手续费和税费。
+
+**可选分段衔接：** 选择以上四个模型后，显示“ElevenLabs 高级选项”，其中“改善分段衔接”为默认关闭的实验功能。开启后，通过 `provider.options.elevenlabs` 发送当前朗读范围内的相邻句子，每侧最多 160 字符；不会读取选区外内容，也不使用历史请求。切换到其他模型时隐藏此项、不发送相关参数，但保留偏好。不上传云端发音词典，不自动添加表演标签；原文已有语音标签可能影响语气。参数依据 [OpenRouter 官方公告](https://openrouter.ai/blog/announcements/elevenlabs-on-openrouter/)，尚未进行付费试听，不保证改善效果。
+
 ### OpenAI Realtime
 
 **已有 OpenAI API 额度？** 先在 [API 账单页](https://platform.openai.com/settings/organization/billing/overview)确认额度属于哪个组织，再为该组织的项目[创建 API 密钥](https://platform.openai.com/api-keys)。
@@ -67,23 +83,13 @@
 
 ### 其他在线音色
 
-**小米 MiMo：** 在 [MiMo 控制台](https://platform.xiaomimimo.com/) 获取 API 密钥，通过 Obsidian 秘密选择器保存和关联，然后允许在线处理。默认使用**冰糖中文女声**，**白桦**仍可用于中文和英文，已有音色选择不变。采用保守的 200 字符分段，未确认完整生成时停止而不跳段。这是插件限制，不是官方公布的接口上限。价格和优惠可能变化，不承诺永久免费。详见 [官方语音合成指南](https://mimo.mi.com/docs/zh-CN/quick-start/usage-guide/audio/speech-synthesis-v2.5)。
-
-**OpenRouter：** 选择秘密、模型、音色，再允许处理。**Azure：** 还需填写 Speech 资源区域和云环境。请核对资源或服务商适用的隐私与保留政策；填写密钥不代表插件认证了“不训练”或“ZDR”。
+**Azure Speech：** 选择 API 密钥，填写 Speech 资源所在的区域和云环境。请核对服务商的隐私与数据留存政策，配置密钥并不代表服务商承诺不训练或零数据留存。
 
 **其他自定义接口：** 可选 OpenAI 兼容语音接口、ElevenLabs 或 MiniMax。选择接口类型，核对地址、模型、音色 ID 和密钥后再授权。仅支持聊天的接口不能用于朗读。更改模型、音色或密钥后需要重新授权。
 
 BYOK 和远程 CosyVoice 使用 HTTPS、拒绝重定向、不携带 Cookie，不会退回绕过这些限制的方式。接口必须允许移动 WebView 的跨域请求（CORS），部分服务可能不可用，需以实际手机和接口验证为准。用户授权不是服务商隐私保证，撤销也不能收回已发送的文本。
 
 音色与接口参考：[OpenAI](https://developers.openai.com/api/docs/guides/text-to-speech)、[ElevenLabs](https://elevenlabs.io/docs/api-reference/text-to-speech/convert)、[MiniMax](https://platform.minimax.io/docs/api-reference/speech-t2a-http)。
-
-### 通过 OpenRouter 使用 ElevenLabs
-
-提供 Multilingual v2、Flash v2.5、Eleven v4 和 v4 Turbo，以及 George、Sarah、Daniel、Alice、Brian、Lily 六个音色，默认 Sarah，已有音色选择不变。以 MP3、正常语速合成，收听时在播放器调整倍速。仍强制 ZDR 并禁止数据收集，无可用路由时失败，不降低隐私限制。已于 2026-10-08 核对 [语音目录](https://openrouter.ai/api/v1/models?output_modalities=speech)和 [ZDR 端点列表](https://openrouter.ai/api/v1/endpoints/zdr)，价格与可用性可能变化。
-
-**费用估算：** 设置页会显示部分 ElevenLabs 和 MAI 模型的参考价、字符费用估算及官方价格链接。价格不是实时更新的，实际费用还可能包括重复合成、手续费和税费。
-
-**可选分段衔接：** 选择以上四个模型后，显示“ElevenLabs 高级选项”，其中“改善分段衔接”为默认关闭的实验功能。开启后，通过 `provider.options.elevenlabs` 发送当前朗读范围内的相邻句子，每侧最多 160 字符；不会读取选区外内容，也不使用历史请求。切换到其他模型时隐藏此项、不发送相关参数，但保留偏好。不上传云端发音词典，不自动添加表演标签；原文已有语音标签可能影响语气。参数依据 [OpenRouter 官方公告](https://openrouter.ai/blog/announcements/elevenlabs-on-openrouter/)，尚未进行付费试听，不保证改善效果。
 
 ### 音色与快捷入口
 

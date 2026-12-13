@@ -48,6 +48,22 @@ To browse and read local HTML files, install and enable **HTML Reader** as well.
 
 ## Online Setup
 
+### Xiaomi MiMo
+
+Create a key in the [MiMo console](https://platform.xiaomimimo.com/), select its Obsidian secret, and enable processing. The default voice is **冰糖 (Bing Tang, Chinese female)**; **白桦 (Bai Hua)** remains available for Chinese and English, and existing voice choices are preserved. MiMo uses conservative 200-character chunks and rejects incomplete generation instead of silently advancing. This is a client-side limit, not an advertised provider maximum. Pricing/promotions may change; no permanent free-service guarantee is made. See the [official synthesis guide](https://mimo.mi.com/docs/en-US/quick-start/usage-guide/audio/speech-synthesis-v2.5).
+
+### OpenRouter
+
+Choose **OpenRouter** under **Speech service**, select your API secret, model and voice, then turn on **Allow online processing**.
+
+#### ElevenLabs via OpenRouter
+
+Choose Multilingual v2, Flash v2.5, Eleven v4 or v4 Turbo, with Sarah as the default and George, Daniel, Alice, Brian and Lily also available. Existing saved voice choices are preserved. Audio uses MP3 at normal synthesis speed; adjust playback speed in the player. ZDR and denial of data collection remain mandatory; an unavailable route fails without relaxing privacy. The [speech catalog](https://openrouter.ai/api/v1/models?output_modalities=speech) and [ZDR endpoint list](https://openrouter.ai/api/v1/endpoints/zdr) were checked on 2026-10-08. Prices and availability can change.
+
+**Pricing:** Settings show dated unit prices, estimates by character count and official pricing links for selected ElevenLabs and MAI models. These are not live quotes. Repeat synthesis, fees and taxes can affect the final cost.
+
+**Optional continuity:** these four models show an ElevenLabs advanced section with an experimental, default-off continuity toggle. It sends only neighboring sentences within the current reading range, up to 160 characters per side, through `provider.options.elevenlabs`; it never reads outside a selected range or uses request history. Other models hide the option and receive no context parameters, while the saved preference is retained. No cloud pronunciation dictionary or automatic performance tags are added. Source audio tags may affect delivery. Parameter support follows the [OpenRouter announcement](https://openrouter.ai/blog/announcements/elevenlabs-on-openrouter/); paid listening tests have not been performed, so improved sound is not guaranteed.
+
 ### OpenAI Realtime
 
 **Already have OpenAI API credits?** Check which organization holds them in [API billing](https://platform.openai.com/settings/organization/billing/overview), then [create an API key](https://platform.openai.com/api-keys) for a project in that organization.
@@ -67,23 +83,13 @@ The voice is AI-generated. The plugin sends text to OpenAI in segments and check
 
 ### Other online voices
 
-**Xiaomi MiMo:** create a key in the [MiMo console](https://platform.xiaomimimo.com/), select its Obsidian secret, and enable processing. The default voice is **冰糖 (Bing Tang, Chinese female)**; **白桦 (Bai Hua)** remains available for Chinese and English, and existing voice choices are preserved. MiMo uses conservative 200-character chunks and rejects incomplete generation instead of silently advancing. This is a client-side limit, not an advertised provider maximum. Pricing/promotions may change; no permanent free-service guarantee is made. See the [official synthesis guide](https://mimo.mi.com/docs/en-US/quick-start/usage-guide/audio/speech-synthesis-v2.5).
-
-**OpenRouter:** choose a secret, model and voice, then enable processing. **Azure:** also set the Speech resource region and cloud. Check your resource/provider privacy and retention settings; the plugin does not certify a service as no-training or ZDR merely because a key is configured.
+**Azure Speech:** Select your API secret and set the region and cloud for your Speech resource. Check the provider’s privacy and retention policies. Configuring a key does not guarantee that training or data retention is disabled.
 
 **Other custom speech APIs:** Choose OpenAI-compatible speech, ElevenLabs or MiniMax. Check the endpoint, model, voice ID and selected key before you authorize the service. A chat-only endpoint won't work. Changing the model, voice or key requires fresh consent.
 
 Custom BYOK and remote CosyVoice requests use HTTPS, reject redirects, omit cookies and have no unsafe fallback. The service must allow requests from the mobile WebView (CORS); some endpoints may be unavailable. Test your actual device and endpoint. An authorization checkbox is not a provider privacy guarantee, and revocation cannot recall already-sent text.
 
 Voice/API references: [OpenAI speech](https://developers.openai.com/api/docs/guides/text-to-speech), [ElevenLabs](https://elevenlabs.io/docs/api-reference/text-to-speech/convert), [MiniMax](https://platform.minimax.io/docs/api-reference/speech-t2a-http).
-
-### ElevenLabs via OpenRouter
-
-Choose Multilingual v2, Flash v2.5, Eleven v4 or v4 Turbo, with Sarah as the default and George, Daniel, Alice, Brian and Lily also available. Existing saved voice choices are preserved. Audio uses MP3 at normal synthesis speed; adjust playback speed in the player. ZDR and denial of data collection remain mandatory; an unavailable route fails without relaxing privacy. The [speech catalog](https://openrouter.ai/api/v1/models?output_modalities=speech) and [ZDR endpoint list](https://openrouter.ai/api/v1/endpoints/zdr) were checked on 2026-10-08. Prices and availability can change.
-
-**Pricing:** Settings show dated unit prices, estimates by character count and official pricing links for selected ElevenLabs and MAI models. These are not live quotes. Repeat synthesis, fees and taxes can affect the final cost.
-
-**Optional continuity:** these four models show an ElevenLabs advanced section with an experimental, default-off continuity toggle. It sends only neighboring sentences within the current reading range, up to 160 characters per side, through `provider.options.elevenlabs`; it never reads outside a selected range or uses request history. Other models hide the option and receive no context parameters, while the saved preference is retained. No cloud pronunciation dictionary or automatic performance tags are added. Source audio tags may affect delivery. Parameter support follows the [OpenRouter announcement](https://openrouter.ai/blog/announcements/elevenlabs-on-openrouter/); paid listening tests have not been performed, so improved sound is not guaranteed.
 
 ### Voice and shortcut options
 
