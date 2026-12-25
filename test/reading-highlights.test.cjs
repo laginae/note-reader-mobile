@@ -56,6 +56,24 @@ test('PDF targets retain page coordinates across columns and pages, without mark
   assert.deepEqual(ranges[0][0].rect, rect);
 });
 
+test('PDF speech pauses and coordinates survive repeated short source lines', () => {
+  const r = [15,120,300,130];
+  const lines = ['Begin here','x','Then read','x'].map((text,i)=>({text,xMin:15,y:150-i*12,highlightRect:r}));
+  const page = {pageNumber:1,layout:{lines},mathChanges:[{source:'x',xMin:15,y:138,text:'. Formula.'}]};
+  const blocks=pdfHighlightBlocks([page],x=>x);
+  assert.equal(blocks.map(b=>b.speech).join(''),'Beginhere.Formula.Thenreadx');
+  assert.equal(blocks[1].target,null);
+  assert.deepEqual(blocks[3].target.rect,r);
+});
+
+test('paper highlights use only verified changes and preserve duplicate prose labels', () => {
+  const lines=['Blue','Blue','Green'].map((text,i)=>({text,xMin:12,y:300-i*18,highlightRect:[12,20,40,40]}));
+  const page={pageNumber:1,layout:{lines},text:'Blue\nBlue\nGreen',
+    paper:new Map([[lines[0],{kind:'figure',text:''}],[lines[2],{kind:'figure',text:''}]])};
+  const blocks=pdfHighlightBlocks([page],x=>x);
+  assert.deepEqual(blocks.map(b=>b.speech),['Blue','Blue']);
+});
+
 function controllerFixture() {
   const text = '# Example\n\nFirst passage.\n\nSecond passage.';
   const classes = () => { const values = new Set(); return { values, add: v => values.add(v), remove: v => values.delete(v) }; };

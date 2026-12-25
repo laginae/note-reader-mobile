@@ -179,7 +179,7 @@ async function synthesizeMimo(text, settings, app, requestFn = requestUrl) {
   const key = readSecret(app, settings.mimoSecretName, 'MiMo');
   const response = await postResponse({ url: MIMO_ENDPOINT, headers: { 'Content-Type': 'application/json', 'api-key': key },
     body: JSON.stringify({ model: 'mimo-v2.5-tts', messages: [
-      { role: 'user', content: 'Read the supplied text faithfully at normal speed. Do not summarize or add words.' },
+      { role: 'user', content: 'Read the supplied text exactly once, in order, at normal speed. Never restart a sentence after a formula. Stop at the end. Do not summarize or add words.' },
       { role: 'assistant', content: text },
     ], audio: { format: 'wav', voice: settings.mimoVoice }, stream: false }) }, 'MiMo', requestFn);
   return decodeMimoAudio(response.arrayBuffer);

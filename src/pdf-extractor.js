@@ -5,6 +5,7 @@ const { edgeCandidates, recurringEdges, filterPageHeaders } = require('./pdf-hea
 const { outlineLayout, resolvePdfBookmarks } = require('./pdf-outline');
 const { markFootnotes } = require('./pdf-footnotes');
 const { pdfMathChanges, pdfFontNames } = require('./pdf-speech/pdf-math');
+const { separateAbstract, needsGraphics, paperChanges } = require('./pdf-paper');
 
 const PDF_MAX_BYTES = 200 * 1024 * 1024;
 const PDF_MAX_PAGES = 2000;
@@ -62,7 +63,7 @@ async function extractPdfDocument(app, file, options = {}) {
         page = await document.getPage(pageNumber);
         const content = await page.getTextContent();
         const viewport = page.getViewport?.({ scale: 1 });
-        let layout = extractPdfTextLayout(content?.items, { viewport });
+        let layout = separateAbstract(extractPdfTextLayout(content?.items, { viewport }), content?.items || []);
         if (options.highlight) layout.lines = layout.lines.map(line => {
           const sizes = (content?.items || []).filter(item => Math.abs(Number(item.transform?.[5]) - line.y) <= Math.max(2, Number(item.height) * .5)
             && Number(item.transform?.[4]) >= line.xMin - 2 && Number(item.transform?.[4]) <= line.xMax + 2)
@@ -71,18 +72,29 @@ async function extractPdfDocument(app, file, options = {}) {
           return height ? { ...line, highlightRect: [line.xMin, line.y - height * .2, line.xMax, line.y + height] } : line;
         });
         const items = content?.items || [];
-        let bars;
-        if (readMarks && options.mathSettings && options.mathSettings.academicMathMode !== 'skip'
-          && options.mathSettings.mathReadingLanguage !== 'skip' && pdfjsLib.OPS && page.getOperatorList
-          && items.some(i => /[\u{1d400}-\u{1d7ff}]/u.test(i.str))) {
-          try { bars = require('./pdf-speech/pdf-math-bars').pdfBarOffsets(items, await page.getOperatorList(), pdfjsLib.OPS); }
+        let bars, paper;
+        const needBars = options.mathSettings && options.mathSettings.academicMathMode !== 'skip'
+          && options.mathSettings.mathReadingLanguage !== 'skip' && items.some(i => /[\u{1d400}-\u{1d7ff}]/u.test(i.str));
+        if (readMarks && options.mathSettings && pdfjsLib.OPS && page.getOperatorList && (needBars || needsGraphics(layout))) {
+          try {
+            const list = await page.getOperatorList();
+            if (needBars) bars = require('./pdf-speech/pdf-math-bars').pdfBarOffsets(items,list,pdfjsLib.OPS);
+            paper = paperChanges(layout,items,list,pdfjsLib.OPS,options.mathSettings);
+          }
           catch { /* Drawing information is optional; the text layer is sufficient for formula filtering. */ }
         }
         const mathChanges = options.mathSettings ? pdfMathChanges(layout, items,
           options.mathSettings, pdfFontNames(page, items), encodingContext, bars) : [];
         if (options.includeOutline) layout = outlineLayout(layout, content?.items, content?.styles, viewport);
         layout = markFootnotes(layout, content?.items, viewport, pageNumber);
-        return { layout, pageNumber, text: layout.text, totalPages, mathChanges,
+        if (paper?.size) {
+          const marks = new Map([...paper].map(([line,mark])=>[line.y+':'+line.xMin,mark]));
+          paper = new Map(layout.lines.flatMap(line => {
+            const mark = marks.get(line.y+':'+line.xMin);
+            return mark ? [[line,mark]] : [];
+          }));
+        }
+        return { layout, pageNumber, text: layout.text, totalPages, mathChanges, paper,
           edgeCandidates: options.skipHeaders !== false ? edgeCandidates(layout, content?.items, viewport) : [] };
       } finally { page?.cleanup?.(); }
     }

@@ -1,6 +1,6 @@
 'use strict';
 
-const { preparePdfSpeech } = require('./pdf-speech');
+const { speechText, pdfChangesForRange } = require('./pdf-speech');
 const compact = value => String(value || '').replace(/\s/g, '');
 
 function uniqueIndex(text, needle) {
@@ -90,15 +90,22 @@ function markdownHighlightSource(raw, chunks, clean, context) {
 }
 
 function pdfHighlightBlocks(pages, clean) {
-  return pages.flatMap(page => (page.layout?.lines || []).flatMap((line, index, lines) => {
-    if (!line.highlightRect) return [];
-    const joined = /[A-Za-z]-$/.test(line.text) && /^[a-z]/.test(lines[index + 1]?.text || '') ? line.text.slice(0, -1) : line.text;
-    const speech = compact(clean(preparePdfSpeech(joined, page)));
-    // A spoken omission is not an invitation to mark an entire equation.
-    if (!speech) return [];
-    if (/^(?:[.。]*)(?:Formula|公式)[.。]*$/i.test(speech)) return [{ speech, target: null }];
-    return [{ speech, target: { kind: 'pdf', page: page.pageNumber, rect: line.highlightRect } }];
-  }));
+  return pages.flatMap(page => {
+    // Reuse the whole-line rendering. A fresh selection per line loses leading
+    // pauses and can match the wrong occurrence of a repeated equation label.
+    const changes = new Map(pdfChangesForRange(page,page.text).map(c => [c.y+':'+c.xMin,c]));
+    return (page.layout?.lines || []).flatMap((line, index, lines) => {
+      if (!line.highlightRect) return [];
+      const change = changes.get(line.y+':'+line.xMin);
+      let text = change?.source === line.text ? change.text : line.text;
+      if (!index) text = text.replace(/^\s*[.。]\s*(?=Formula\.|公式。)/, '');
+      if (/[A-Za-z]-$/.test(text) && /^[a-z]/.test(lines[index+1]?.text || '')) text = text.slice(0,-1);
+      const speech = compact(clean(speechText(text)));
+      if (!speech) return [];
+      if (/^(?:[.。]*)(?:Formula|公式)[.。]*$/i.test(speech)) return [{ speech, target: null }];
+      return [{ speech, target: { kind: 'pdf', page: page.pageNumber, rect: change?.rect || line.highlightRect } }];
+    });
+  });
 }
 
 module.exports = { compact, uniqueIndex, markdownBlocks, mapSpeechBlocks, markdownHighlightSource, pdfHighlightBlocks };
