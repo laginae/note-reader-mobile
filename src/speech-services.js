@@ -36,6 +36,7 @@ async function guardedFetch(request, fetchFn = fetch) {
     while (true) {
       const part = await reader.read();
       if (part.done) break;
+      request.receiving?.();
       length += part.value.byteLength;
       if (length > Math.min(MAX_AUDIO_BYTES, request.maximumBytes || MAX_AUDIO_BYTES)) throw new Error('Response too large.');
       parts.push(part.value);
@@ -225,6 +226,8 @@ async function synthesizeOnlineChunk(text, settings, app, requestFn, getCurrentS
   if (typeof text !== 'string' || !text.trim() || text.length > (snapshot.speechEngine === 'mimo' ? 200 : 800)) throw new Error('Text exceeds this engine\'s chunk limit. / 文本超出当前引擎分段上限。');
   const engines = { azure: synthesizeAzure, openrouter: synthesizeOpenRouter, mimo: synthesizeMimo, byok: synthesizeByok, 'remote-cosyvoice': synthesizeRemoteCosyVoice };
   if (!Object.hasOwn(engines, snapshot.speechEngine)) throw new Error('The selected engine does not use an online audio endpoint.');
+  if (!requestFn && context.receiving && ['byok','remote-cosyvoice'].includes(snapshot.speechEngine))
+    requestFn=request=>guardedFetch({...request,receiving:context.receiving});
   const audio = await engines[snapshot.speechEngine](text, snapshot, app, requestFn, { ...context, assertCurrent });
   assertCurrent();
   return audio;

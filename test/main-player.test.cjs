@@ -127,6 +127,8 @@ test('reading menu and floating icon preferences do not interrupt playback', asy
   plugin.settings.floatingStopButton=false;
   plugin.settings.floatingSpeedButtons=true;
   plugin.settings.floatingRightClickVolume=true;
+  plugin.settings.floatingExtra1='practice';
+  plugin.settings.practicePreset='3:match';
   await plugin.saveSettings();
   assert.equal(stops,0);
   assert.equal(plugin.saved.at(-1).readingFloatingAction,'from-selection');
@@ -726,6 +728,20 @@ test('mobile shadowing plays each online sentence three times but synthesizes ea
   assert.equal(p.practiceStatus(),'');
 });
 
+test('practice controls step within the same chunk and skip a gap without another purchase',async t=>{
+  const {p,requests,tick,end}=practiceFixture(t,'3',2);
+  const run=p.startPreparedChunks(['Read the value of x. Then listen.'],{});await tick();
+  const owner=p.practice;
+  await end(); p.practiceAction('skip',owner); await tick();
+  assert.equal(owner.pass,2);
+  p.practiceAction('next',owner); await tick();
+  assert.equal(p.playingPartIndex,1);
+  p.practiceAction('prev',owner); await tick();
+  assert.equal(p.playingPartIndex,0);
+  p.practiceAction('exit',owner); await end(); await end(); await run;
+  assert.equal(requests.length,2);
+});
+
 test('mobile selection loop stays inside the selection and refuses to refill a missing cache entry',async t=>{
   const {p,requests,plays,tick,end}=practiceFixture(t,'selection');
   const run=p.startPreparedChunks(['One example.','Two examples.'],{selectionOnly:true});await tick();
@@ -1043,6 +1059,69 @@ test('PDF header filter has bilingual academic settings and changes only the nex
     assert.equal(plugin.saved.at(-1).pdfSkipHeaders, false);
     assert.equal(plugin.queue, queue);
     assert.equal(plugin.sessionId, sessionId);
+  }
+});
+
+test('on-device PDF preview respects selection, stale file, empty text and invalid page',async()=>{
+  const {readPreview}=require('../src/pdf-preview');
+  const p=fixture({stripMarkdown:true});
+  const file=sourceFixture(p,'pdf').view.file;
+  p.app.vault.readBinary=async()=>new ArrayBuffer(4);
+  let blank=false;
+  const load=async()=>({getDocument:()=>({promise:Promise.resolve({numPages:1,
+    getPage:async()=>({getTextContent:async()=>({items:blank?[]:['First note.','Only this.','Last note.'].map((str,i)=>({
+      str,width:77,height:10,transform:[10,0,0,10,40,500-i*18]}))}),getViewport:()=>({width:600,height:800})})
+  })})});
+  const read=(page,selection,stale=false)=>readPreview(p,{file,page,selection},load,null,()=>stale);
+  assert.equal((await read(1,{text:'Only this.'})).text,'Only this.');
+  assert.equal(await read(1,{text:'Outside.'}),null);
+  assert.equal(await read(1,null,true),null);
+  assert.match((await read(1)).text,/First note/);
+  await assert.rejects(read(2),/unavailable/);
+  blank=true;
+  await assert.rejects(read(1),/OCR/);
+  assert.equal(p.saved.length,0);
+});
+
+test('long PDF starts within five pages, keeps order, respects pause, cancellation',async t=>{
+  const before=pdfLoader;
+  t.after(()=>{pdfLoader=before;});
+  for(const stop of [false,true]) {
+    const p=fixture({stripMarkdown:false,chunkLimits:'200,400,800'}),file=sourceFixture(p,'pdf').view.file;
+    const calls=[],spoken=[];
+    let first=0,done,resolveFirst;
+    const started=new Promise(r=>resolveFirst=r);
+    p.renderViews=p.syncToolbar=()=>{};
+    p.app.vault.readBinary=async()=>new ArrayBuffer(4);
+    const pageText=n=>'Entry '+n+' in the reading room. '+ 'Practice a complete sentence aloud. '.repeat(6);
+    pdfLoader=async()=>({getDocument:()=>({promise:Promise.resolve({numPages:100,
+      async getPage(n) { calls.push(n);return {
+        getTextContent:async()=>({items:[{str:pageText(n),height:10,width:430,transform:[10,0,0,10,30,500]}]}),
+        getViewport:()=>({width:600,height:800})}; }
+    })})});
+    const run=p.startPreparedChunks.bind(p);
+    p.startPreparedChunks=(...args)=>done=run(...args);
+    p.playSystemChunk=async text=>{
+      if (!first) {first=calls.length;resolveFirst();if(stop)p.pauseReading();}
+      spoken.push(text);
+      return 'ended';
+    };
+    const reading=p.readPdf(file,{startPageNumber:1});
+    await Promise.race([started,reading]);
+    assert.ok(first>0 && first<=5,'pages to first output: '+first);
+    if(stop) {
+      await new Promise(r=>setTimeout(r,20));
+      assert.ok(calls.length<=6);
+      p.stopReading({quiet:true});
+      await reading;
+      assert.equal(p.pdfFeed,null);
+      assert.equal(spoken.length,1);
+    } else {
+      await reading;
+      assert.equal(await done,'complete');
+      assert.equal(spoken.join('').replace(/\s/g,''),Array.from({length:100},(_,i)=>pageText(i+1)).join('').replace(/\s/g,''));
+      assert.equal(p.pdfFeed,null);
+    }
   }
 });
 

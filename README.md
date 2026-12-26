@@ -6,7 +6,9 @@
 
 Select a passage or start a chapter from the mini outline. To find another spot, pause and drag the timeline to preview the text before you resume.
 
-[Use OpenAI (experimental)](#openai-realtime) · [Install and start](#install-and-start) · [What's new in 2.0](docs/release-2.0.0.md)
+[Use OpenAI (experimental)](#openai-realtime) · [Install and start](#install-and-start)
+
+[New in 2.4.0](docs/release-2.4.0.md): Long PDFs can start before every page has been processed.
 
 Auto-follow and background playback are experimental and off by default. [Device compatibility](#device-validation)
 
@@ -50,7 +52,11 @@ To browse and read local HTML files, install and enable **HTML Reader** as well.
 
 Open **Reading, outline and export → Shadowing** in the player panel, or use the command palette. Try **Each sentence: 3 plays** with **Match playback length** before starting. You can also loop the current sentence or choose **Loop selection** and read just the selected text. The mode is off by default and lasts for one reading.
 
-Online repeats reuse the audio, but splitting new text by sentence can increase initial requests. Buffered parts without sentence timing and sentences split by length limits repeat by audio part. If the complete selection is no longer buffered, the loop ends. The device's system voice speaks again for each pass without using a plugin API. [Details](docs/release-2.1.0.md)
+Online repeats reuse the audio, but splitting new text by sentence can increase initial requests. Buffered parts without sentence timing and sentences split by length limits repeat by audio part. If the complete selection is no longer buffered, the loop ends. The device's system voice speaks again for each pass without using a plugin API. [Details](docs/release-2.4.0.md)
+
+**Practice without opening settings.** While shadowing, step between sentences or audio parts, pause, skip a wait or exit. Recalling the repeat count and pause is optional; a new reading never enters practice automatically. With floating controls enabled, pick up to three actions in **More floating control options**. Replay, Locate, Previous/Next segment and practice actions are available. The extra buttons stay hidden until selected or if space is tight.
+
+**Check a PDF before listening.** In **Reading, outline and export**, preview the current page or selected text. Both commands work locally and can show examples of detected changes. For long PDFs, progress covers the loaded portion until more pages arrive. Export waits for the full range.
 
 ## Online Setup
 

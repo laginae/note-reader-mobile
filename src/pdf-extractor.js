@@ -50,10 +50,14 @@ async function extractPdfDocument(app, file, options = {}) {
     }
 
     const requestedStart = Math.floor(Number(options.startPageNumber) || 1);
+    if (options.strictRange && (requestedStart>totalPages || options.endPageNumber>totalPages)) throw new Error('Page unavailable.');
     const startPageNumber = Math.max(1, Math.min(totalPages, requestedStart));
     const endPageNumber = Math.max(startPageNumber, Math.min(totalPages, Math.floor(Number(options.endPageNumber) || totalPages)));
     const encodingContext = new Set();
     const pages = [];
+    const streaming = options.onBatch && endPageNumber - startPageNumber >= 5;
+    const seenEdges = new Set(), repeatedEdges = new Set();
+    let readable = false, lastYield=Date.now();
     const samples = [];
     let textLength = 0;
 
@@ -64,8 +68,18 @@ async function extractPdfDocument(app, file, options = {}) {
         const content = await page.getTextContent();
         const viewport = page.getViewport?.({ scale: 1 });
         let layout = separateAbstract(extractPdfTextLayout(content?.items, { viewport }), content?.items || []);
-        if (options.highlight) layout.lines = layout.lines.map(line => {
-          const sizes = (content?.items || []).filter(item => Math.abs(Number(item.transform?.[5]) - line.y) <= Math.max(2, Number(item.height) * .5)
+        // Index the vertical bands once instead of scanning every glyph for every line.
+        const bands = new Map();
+        if (options.highlight && readMarks) for (const item of content?.items || []) {
+          const y = Number(item.transform?.[5]), radius = Math.max(2, Number(item.height) * .5);
+          if (!Number.isFinite(y) || !Number.isFinite(radius) || radius > 2048 || Math.abs(y)>1e7) continue;
+          for (let b=Math.floor((y-radius)/16); b<=Math.floor((y+radius)/16); b++) {
+            if (!bands.has(b)) bands.set(b,[]);
+            bands.get(b).push(item);
+          }
+        }
+        if (options.highlight && readMarks) layout.lines = layout.lines.map(line => {
+          const sizes = (bands.get(Math.floor(line.y/16)) || []).filter(item => Math.abs(Number(item.transform?.[5]) - line.y) <= Math.max(2, Number(item.height) * .5)
             && Number(item.transform?.[4]) >= line.xMin - 2 && Number(item.transform?.[4]) <= line.xMax + 2)
             .map(item => Math.max(Math.abs(Number(item.height) || 0), Math.abs(Number(item.transform?.[3]) || 0))).filter(n => n > 0).sort((a,b) => a-b);
           const height = sizes[Math.floor(sizes.length / 2)];
@@ -110,6 +124,13 @@ async function extractPdfDocument(app, file, options = {}) {
       }
     }
 
+    const observe = page => {
+      for (const key of new Set(page.edgeCandidates.map(item=>item.key))) {
+        if (seenEdges.has(key)) repeatedEdges.add(key);
+        seenEdges.add(key);
+      }
+    };
+    if (streaming) samples.forEach(observe);
     for (let pageNumber = startPageNumber; pageNumber <= endPageNumber; pageNumber += 1) {
       if (typeof options.isCancelled === 'function' && options.isCancelled()) {
         return { pages: [], bookmarks: [] };
@@ -124,17 +145,42 @@ async function extractPdfDocument(app, file, options = {}) {
         throw new Error('This PDF contains more than 5,000,000 extractable characters. Split it before reading.');
       }
       pages.push(page);
+      if (streaming) {
+        if (options.isCancelled?.()) return { pages:[], bookmarks:[] };
+        readable ||= !!page.text.trim();
+        observe(page);
+        const last = pageNumber === endPageNumber;
+        if (pages.length === 3 || last) {
+          const batch = pages.splice(0);
+          await options.onBatch(options.skipHeaders === false ? batch : batch.map(p=>filterPageHeaders(p,repeatedEdges)),last);
+          // Keep long parsing bursts interruptible without a timer per batch.
+          if (!last && Date.now()-lastYield>=16) {
+            if (typeof globalThis.scheduler?.yield==='function') await globalThis.scheduler.yield();
+            else await new Promise(resolve=>setTimeout(resolve,0));
+            lastYield=Date.now();
+          }
+        }
+      }
       // Let mobile close/cancel gestures run even with already-resolved PDF.js pages.
       if (options.includeOutline) await new Promise((resolve) => setTimeout(resolve, 0));
     }
 
+    if (streaming) {
+      if (!readable) throw new Error('No extractable text was found. Try OCR. / 未提取到正文，请尝试 OCR。');
+      return { streamed:true, pages:[], bookmarks:[] };
+    }
     if (!pages.some((page) => page.text.trim())) {
       throw new Error('No extractable text was found. This PDF may be scanned or image-only; run OCR first.');
     }
     if (options.isCancelled?.()) return { pages: [], bookmarks: [] };
     const repeated = recurringEdges([...samples, ...pages]);
     const bookmarks = options.includeOutline ? await resolvePdfBookmarks(document, options.isCancelled) : [];
-    return { pages: options.skipHeaders === false ? pages : pages.map((page) => filterPageHeaders(page, repeated)), bookmarks };
+    const filtered=options.skipHeaders === false ? pages : pages.map(page=>filterPageHeaders(page,repeated));
+    if (options.strictRange) filtered.forEach((page,i)=>{
+      const kept=new Set(page.layout.lines);
+      page.skippedEdges=pages[i].layout.lines.filter(line=>!kept.has(line));
+    });
+    return { pages:filtered, bookmarks };
   } finally {
     if (document && typeof document.cleanup === 'function') {
       document.cleanup();

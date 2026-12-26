@@ -58,7 +58,18 @@ class ReadingHighlights {
       if (s.invalid) return null;
     }
     s.file = view.file;
-    return { ...s, view, targets: s.ranges[p.queue.currentIndex] || [] };
+    const targets=s.ranges[p.queue.currentIndex] || [];
+    const unit=p.practice?.sentences && p.practice.unit;
+    if (unit && s.kind==='markdown' && targets.length===1 && typeof s.text==='string') {
+      const first=targets[0];
+      const block=s.text.slice(first.from,first.to);
+      const at=block.indexOf(unit);
+      if (at>=0 && block.indexOf(unit,at+1)<0) {
+        const from=first.from+at;
+        return {...s,view,targets:[{...first,from,to:from+unit.length}],practiceOffset:from};
+      }
+    }
+    return { ...s, view, targets };
   }
   update(force = false, recheck = false) {
     try { this.draw(force, recheck); } catch { this.clear(); }
@@ -72,7 +83,7 @@ class ReadingHighlights {
       this.clear(); return;
     }
     const root = data.kind === 'html' ? data.doc.body : data.view.contentEl;
-    const key = [this.plugin.queue.currentIndex, this.plugin.settings.readingHighlight, this.plugin.settings.readingFollow, data.view.getMode?.()].join(':');
+    const key = [this.plugin.queue.currentIndex, data.practiceOffset, this.plugin.settings.readingHighlight, this.plugin.settings.readingFollow, data.view.getMode?.()].join(':');
     const changed = key !== this.key || data.view !== this.view || root !== this.root;
     if (!force && !changed) return;
     const previous = changed ? null : this.followAnchor;

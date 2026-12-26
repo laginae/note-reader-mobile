@@ -12,6 +12,20 @@ test('highlighting is on by default and can be disabled without persisting sourc
   assert.equal(settings.readingHighlight, false); assert.equal(settings.highlightSource, undefined);
 });
 
+test('mobile shadowing narrows unique literal cues but not ambiguous phrases',()=>{
+  const text='One. Two. One.',file={path:'public.md'};
+  const view={file,editor:{getValue:()=>text}};
+  const p={settings:{readingHighlight:true},queue:{items:[{}],currentIndex:0,status:'playing'},
+    practice:{sentences:true,unit:'Two.'},getSourceLeaf:()=>({view})};
+  const h=new ReadingHighlights(p);
+  h.session={kind:'markdown',file,path:file.path,text,ranges:[[{kind:'markdown',from:0,to:text.length}]]};
+  assert.equal(h.current().targets[0].from,5);
+  p.practice.unit='One.';
+  assert.equal(h.current().targets[0].to,text.length);
+  view.file={path:'other.md'};
+  assert.equal(h.current(),null);
+});
+
 test('ordered source mapping distinguishes repeated paragraphs without changing speech chunks', () => {
   const raw = '# Public sample\n\nSame passage.\n\nA different passage.\n\nSame passage.';
   const chunks = ['Public sample', 'Same passage.', 'A different passage.', 'Same passage.'];
