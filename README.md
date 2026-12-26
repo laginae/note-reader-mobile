@@ -46,6 +46,12 @@ To browse and read local HTML files, install and enable **HTML Reader** as well.
 
 **Formerly Note and PDF Voice Reader for Mobile.** Same plugin, new name. Your settings and update path remain unchanged; no reinstall is required.
 
+## Shadowing
+
+Open **Reading, outline and export → Shadowing** in the player panel, or use the command palette. Try **Each sentence: 3 plays** with **Match playback length** before starting. You can also loop the current sentence or choose **Loop selection** and read just the selected text. The mode is off by default and lasts for one reading.
+
+Online repeats reuse the audio, but splitting new text by sentence can increase initial requests. Buffered parts without sentence timing and sentences split by length limits repeat by audio part. If the complete selection is no longer buffered, the loop ends. The device's system voice speaks again for each pass without using a plugin API. [Details](docs/release-2.1.0.md)
+
 ## Online Setup
 
 [2.0.1 permission fix](docs/release-2.0.1.md): Changing a custom speech or remote CosyVoice endpoint clears the selected key and permission, not the key stored in Obsidian. Check the destination, select the appropriate key if needed and allow processing again. Mobile still requires HTTPS.

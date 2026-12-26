@@ -146,6 +146,7 @@
   .note-reader-mobile-session { grid-column: 1 / -1; }
 }
 
+.note-reader-mobile-command-grid button[aria-pressed="true"],
 .note-reader-mobile-dock button[aria-pressed="true"], .note-reader-mobile-navigation button[aria-pressed="true"] {
   color: var(--interactive-accent);
   background-color: var(--background-modifier-hover);

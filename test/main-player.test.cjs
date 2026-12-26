@@ -689,6 +689,79 @@ test('PDF starting anchors fail closed on absent or repeated text and retain exa
   assert.match(text,/Keep this part and the continuation\. After\./);
 });
 
+function practiceFixture(t,mode,gap=0) {
+  const p=fixture({speechEngine:'mimo',onlinePrefetch:true});
+  const requests=[],plays=[],original=global.Audio, before=synthesize;
+  p.nextPractice={mode,gap};
+  p.syncToolbar=()=>{};
+  p.renderViews=()=>{};
+  synthesize=async text=>{requests.push(text);return {arrayBuffer:new ArrayBuffer(8),mimeType:'audio/mpeg'};};
+  global.Audio=class {
+    constructor(){this.duration=4;this.currentTime=0;}
+    play(){plays.push(this);this.paused=this.ended=false;this.onplaying?.();return Promise.resolve();}
+    pause(){this.paused=true;this.onpause?.();}
+    load(){} removeAttribute(){}
+  };
+  const tick=()=>new Promise(resolve=>setImmediate(resolve));
+  const end=async()=>{
+    const a=p.activeAudio;
+    assert.ok(a);
+    a.currentTime=a.duration; a.ended=true; a.onended(); await tick();
+  };
+  t.after(()=>{p.stopReading({quiet:true});global.Audio=original;synthesize=before;});
+  return {p,requests,plays,tick,end};
+}
+
+test('mobile shadowing plays each online sentence three times but synthesizes each only once',async t=>{
+  const {p,requests,plays,tick,end}=practiceFixture(t,'3');
+  const run=p.startPreparedChunks(['Try again. Well done!'],{});await tick();
+  for (let i=0;i<6;i++) {
+    assert.equal(p.practice.pass,i%3+1);
+    await end();
+  }
+  assert.equal(await run,'complete');
+  assert.deepEqual(requests,['Try again.','Well done!']);
+  assert.equal(plays.length,6);
+  assert.equal(new Set(plays).size,2);
+  assert.equal(p.practiceStatus(),'');
+});
+
+test('mobile selection loop stays inside the selection and refuses to refill a missing cache entry',async t=>{
+  const {p,requests,plays,tick,end}=practiceFixture(t,'selection');
+  const run=p.startPreparedChunks(['One example.','Two examples.'],{selectionOnly:true});await tick();
+  await end();await end();
+  assert.equal(p.practice.selectionPass,2);
+  await end();
+  p.preparationPool.clear();
+  await end();
+  assert.equal(await run,'complete');
+  assert.equal(plays.length,4);
+  assert.equal(requests.length,2);
+  assert.match(controlNotices.at(-1).message,/without resynthesizing|未重新合成/);
+});
+
+test('mobile shadowing gap can be paused and cancelled without another audio request',async t=>{
+  const {p,requests,plays,tick,end}=practiceFixture(t,'loop','match');
+  const run=p.startPreparedChunks(['Try again. Well done!'],{});await tick();await end();
+  assert.equal(p.practice.delay.remaining,4000);
+  p.pauseReading();assert.equal(p.practice.delay.paused,true);
+  p.resumeReading();assert.equal(p.practice.delay.paused,false);
+  p.stopReading({quiet:true});await run;
+  assert.equal(plays.length,1);
+  assert.deepEqual(requests,['Try again.']);
+});
+
+test('mobile native shadowing uses the system voice only and resets for the next reading',async t=>{
+  const {p,requests}=practiceFixture(t,'2');
+  const words=[];
+  p.settings.speechEngine='system';
+  p.playSystemChunk=async text=>{words.push(text);return 'ended';};
+  await p.startPreparedChunks(['Hello. Goodbye.'],{});
+  await p.startPreparedChunks(['One. Two.'],{});
+  assert.deepEqual(words,['Hello.','Hello.','Goodbye.','Goodbye.','One. Two.']);
+  assert.equal(requests.length,0);
+});
+
 test('lookahead is opt-in, bounded to one part, and ready audio is reused on replay', async () => {
   const tick = () => new Promise(resolve => setImmediate(resolve));
   const OriginalAudio = global.Audio;
