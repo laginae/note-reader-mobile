@@ -4,7 +4,7 @@
   "version": "2.6.3",
   "minAppVersion": "1.11.4",
   "description": "Read aloud notes, PDFs and local HTML on mobile, with flexible voice options, playback controls, document outlines and audio export.",
-  "author": "Note and PDF Voice Reader Contributors",
+  "author": "CozyCat Contributors",
   "authorUrl": "https://github.com/laginae",
   "isDesktopOnly": false
 }
