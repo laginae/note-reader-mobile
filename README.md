@@ -8,7 +8,7 @@ Select a passage or start a chapter from the mini outline. To find another spot,
 
 [Use OpenAI (experimental)](#openai-realtime) · [Install and start](#install-and-start)
 
-[New in 2.6.0](docs/release-2.6.0.md): Full-body cat, natural pauses and a refreshable voice catalog.
+[2.6.1](docs/release-2.6.1.md) fixes the shadow on the full-body cat. [New in 2.6.0](docs/release-2.6.0.md): Full-body cat, natural pauses and a refreshable voice catalog.
 
 Auto-follow and background playback are experimental and off by default. [Device compatibility](#device-validation)
 
@@ -55,6 +55,10 @@ Open **Reading, outline and export → Shadowing** in the player panel, or use t
 Online repeats reuse the audio, but splitting new text by sentence can increase initial requests. Buffered parts without sentence timing and sentences split by length limits repeat by audio part. If the complete selection is no longer buffered, the loop ends. The device's system voice speaks again for each pass without using a plugin API. [Details](docs/release-2.4.0.md)
 
 **Full-body orange cat.** Under More floating control options select the full-body style. Choose 48, 64 or 80 px, adjust the motion, allow dragging or rest after a 30-second pause. Dragging is off by default.
+
+<img src="docs/images/full-cat-demo.gif" width="336" alt="The orange cat listens, opens its eyes on pause, then rests on the book in light and dark themes">
+
+Light and dark backgrounds, with the playback indicator on the right. The demo shortens the wait. With rest enabled, the cat settles down after 30 seconds on pause.
 
 **Parentheses in prose.** Keep the words with natural pauses, leave punctuation unchanged, or omit asides. Check the local preview before omitting important details.
 
