@@ -98,7 +98,7 @@
     display: grid;
     grid-template-columns: minmax(380px, 1fr) minmax(320px, 1.2fr);
     align-items: center;
-    column-gap: 12px;
+    gap: 0 12px;
   }
 }
 
@@ -373,7 +373,7 @@
   display: grid;
   grid-template-columns: minmax(0,1fr) auto;
   align-items: center;
-  column-gap: 10px;
+  gap: 0 10px;
   border-block: 1px solid var(--background-modifier-border);
   padding-block: 6px;
   overflow-wrap: anywhere;
