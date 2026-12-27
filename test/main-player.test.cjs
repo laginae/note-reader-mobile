@@ -124,6 +124,7 @@ test('reading menu and floating icon preferences do not interrupt playback', asy
   plugin.settings.miniOutlinePlaybackDisplay='session';
   plugin.settings.miniOutlineCollapsedStyle='rail';
   plugin.settings.floatingPauseButton=true;
+  plugin.settings.floatingButtonStyle='cat-animated';
   plugin.settings.floatingStopButton=false;
   plugin.settings.floatingSpeedButtons=true;
   plugin.settings.floatingRightClickVolume=true;

@@ -16,8 +16,11 @@ function fixture() {
 test('mobile pause adapter reuses queue controls and never treats export or completed audio as playable', () => {
   const f=fixture();assert.equal(f.adapter.playback().active,false);
   f.plugin.queue={items:[{}],status:'synthesizing'};f.plugin.sessionId=7;f.plugin.sourceLabel='Public sample';
-  assert.deepEqual(f.adapter.playback(),{active:true,session:7,paused:false,canToggle:true,canStop:true,canSeek:false,
+  assert.deepEqual(f.adapter.playback(),{active:true,session:7,paused:false,preparing:true,resting:false,canToggle:true,canStop:true,canSeek:false,
     canRate:true,canVolume:true,minRate:0.5,maxRate:2,title:'Public sample'});
+  f.plugin.queue.status='playing';f.plugin.practice={waiting:true};
+  assert.equal(f.adapter.playback().preparing,false);assert.equal(f.adapter.playback().resting,true);
+  f.plugin.practice.waiting=false;
   f.plugin.togglePause=()=>{f.plugin.pauseRequested=true;};f.adapter.togglePlayback();assert.equal(f.adapter.playback().paused,true);
   let stopped;f.plugin.stopReading=options=>{stopped=options;};f.adapter.stopPlayback();assert.deepEqual(stopped,{quiet:true});
   const seeks=[];f.plugin.canSeekAudio=()=>true;f.plugin.seekAudioBy=seconds=>seeks.push(seconds);

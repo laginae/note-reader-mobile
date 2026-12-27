@@ -2,6 +2,16 @@ const assert = require('node:assert/strict');
 const test = require('node:test');
 const { ELEVENLABS_MODELS, ELEVENLABS_VOICES } = require('../src/openrouter-elevenlabs');
 
+test('floating appearance is allowlisted, optional and independent of playback enablement',()=>{
+  assert.equal(normalizeSettings({}).floatingButtonStyle,'standard');
+  for (const value of ['cat-static','cat-animated']) {
+    const settings=normalizeSettings({floatingButtonStyle:value});
+    assert.equal(settings.floatingButtonStyle,value);
+    assert.equal(settings.floatingPauseButton,false);
+  }
+  assert.equal(normalizeSettings({floatingButtonStyle:'custom'}).floatingButtonStyle,'standard');
+});
+
 test('ElevenLabs presets retain defaults, model-specific voices and fixed private MP3 requests', () => {
   assert.equal(DEFAULT_SETTINGS.openRouterModel, 'hexgrad/kokoro-82m');
   for (const [model] of ELEVENLABS_MODELS) {
