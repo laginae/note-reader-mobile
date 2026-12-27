@@ -14,7 +14,7 @@ test('media controls use generic metadata, current audio and normal player actio
     resumeReading:()=>actions.push('resume'),pauseReading:()=>actions.push('pause'),stopReading:()=>actions.push('stop'),
     moveChunk:n=>actions.push(n),seekAudioBy:n=>actions.push(n),seekAudioTo:n=>actions.push(n)};
   const bridge = new BackgroundAudioControls(plugin,media,Metadata); bridge.update();
-  assert.equal(media.metadata.title,'Cozy Read Aloud'); assert.ok(!JSON.stringify(media.metadata).includes('private'));
+  assert.equal(media.metadata.title,'CozyCat Read Aloud'); assert.ok(!JSON.stringify(media.metadata).includes('private'));
   assert.equal(media.position.playbackRate,1.75);
   handlers.pause();handlers.play();handlers.nexttrack();handlers.seekto({seekTime:12});
   assert.deepEqual(actions,['pause','resume',1,12]);

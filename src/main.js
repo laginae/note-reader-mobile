@@ -75,7 +75,7 @@ const { recordPreparation, transitionLimit, splitBridge } = require('./adaptive-
 
 const UI = {
   english: {
-    title: 'Cozy Read Aloud Mobile',
+    title: 'CozyCat Read Aloud Mobile',
     toolbar: 'Reading toolbar',
     openPanel: 'Expand player',
     backToText: 'Back to document',
@@ -353,7 +353,7 @@ class NoteReaderMobileView extends ItemView {
   }
 
   getDisplayText() {
-    return 'Cozy Read Aloud Mobile';
+    return 'CozyCat Read Aloud Mobile';
   }
 
   getIcon() {

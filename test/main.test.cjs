@@ -40,6 +40,10 @@ try {
 test('exports an Obsidian plugin and the mobile feedback URL', () => {
   assert.equal(typeof pluginModule.default, 'function');
   assert.equal(Object.getPrototypeOf(pluginModule.default.prototype), MockPlugin.prototype);
+  const manifest = require('../manifest.json');
+  assert.equal(manifest.id, 'note-reader-mobile');
+  assert.equal(manifest.name, 'CozyCat Read Aloud Mobile');
+  assert.equal(pluginModule.__test.UI.english.title, manifest.name);
   assert.equal(pluginModule.__test.VIEW_TYPE, 'note-reader-mobile-control');
   assert.equal(pluginModule.__test.GITHUB_ISSUES_URL, 'https://github.com/laginae/note-reader-mobile/issues');
 });

@@ -1,4 +1,6 @@
-# Cozy Read Aloud Mobile
+<img src="docs/images/cozy-cat.png" alt="CozyCat Read Aloud Mobile：戴着耳机、抱着书本的小猫" width="76" align="right">
+
+# CozyCat Read Aloud Mobile
 
 [English](README.md) | [简体中文](README.zh-CN.md)
 
@@ -14,39 +16,29 @@
 
 ## 操作演示
 
-**打开工具栏、朗读、暂停与关闭**（约 26 秒）。
+### 只听选中的一段
 
-无声动图，使用 Windows 上 Obsidian 的移动布局模拟录制，非手机实录。[录制说明](docs/media/README.md)。
+打开朗读工具栏，选中一段文字，选择**朗读选中文字**，再点播放。
 
-<img src="docs/images/mobile-controls-demo.gif" alt="打开移动朗读工具栏，朗读公开示例笔记，暂停、继续、停止并关闭工具栏。" width="340">
+<img src="docs/images/cozycat-selection.gif" alt="在移动端工具栏里选取朗读范围，播放高亮段落，暂停并继续。" width="340">
 
-<details>
-<summary>朗读选中文字，再返回原文（约 29 秒）</summary>
+### 从迷你目录朗读一节
 
-选中一段文字，展开播放器，选择 **Read selection（朗读选中内容）**，再用 **Back to document（返回原文）** 回到笔记，播放不会因此停止。真机上的文字选择手势有所不同。
+固定目录，点选章节标题。打开「目录选项」，点章节名旁的箭头，选择**只朗读本节**。在目录中暂停后，还可以点右下角的小猫继续朗读。小猫是可选的悬浮按钮样式。
 
-<img src="docs/images/mobile-selection-demo.gif" alt="选中公开示例段落，展开移动播放器，只朗读选区，返回原文并关闭朗读器。" width="340">
+<img src="docs/images/cozycat-mini-outline.gif" alt="固定迷你目录，选中章节，展开章节操作并朗读本节。暂停、取消固定后，点小猫继续。" width="340">
 
-</details>
-
-<details>
-<summary>大纲跳转与章节朗读（约 30 秒）</summary>
-
-该早期演示展示完整大纲窗口，仍可通过“Open PDF outline”命令打开。现在工具栏的大纲按钮打开迷你目录：标题只跳转，顶部“目录选项”中的章节操作可从本节继续或只读本节。单纯跳转不会开始或重新开始播放。
-
-<img src="docs/images/mobile-outline-demo.gif" alt="打开文档大纲，将目标标题定位到工具栏下方，选择朗读范围并只朗读该节。" width="340">
-
-</details>
+[触屏模拟说明与早期操作演示](docs/media/README.md)
 
 ## 安装与开始
 
-1. **安装插件。** 请先备份仓库。在 Obsidian 1.11.4 或更高版本中打开「设置 → 第三方插件 → 浏览」，搜索并启用 [Cozy Read Aloud Mobile](https://community.obsidian.md/plugins/note-reader-mobile)。
+1. **安装插件。** 请先备份仓库。在 Obsidian 1.11.4 或更高版本中打开「设置 → 第三方插件 → 浏览」，搜索并启用 [CozyCat Read Aloud Mobile](https://community.obsidian.md/plugins/note-reader-mobile)。2.6.2 版仍使用旧名 **Cozy Read Aloud Mobile**。
 2. **选一个音色。** 已有 OpenAI API 额度，可以试用 [OpenAI Realtime](#openai-realtime)。如果只想先听一段，保留默认的设备系统语音即可，不需要密钥。
-3. **开始听。** 打开笔记或能选中文字的 PDF，点标题栏的朗读图标，再点播放。只想听一段，就先选中文字，展开播放器，点**朗读选中文字**。
+3. **开始听。** 打开笔记或能选中文字的 PDF，在命令面板中执行「Show reading toolbar」（显示朗读工具栏）。选择「朗读当前文件」或「朗读选中文字」，再点播放。
 
 如需浏览和朗读本地 HTML 文件，请另外安装并启用 **HTML Reader**。请避免在同一仓库同时启动桌面版和移动版朗读。
 
-**原名 Note and PDF Voice Reader for Mobile。** 仅名称变更，已有设置保留，可直接更新，无需重新安装。
+原名 **Cozy Read Aloud Mobile**，早期名为 **Note and PDF Voice Reader for Mobile**。插件 ID、设置和更新路径不变，无需重新安装。
 
 ## 跟读模式
 
@@ -98,7 +90,7 @@
 
 **切换前请注意：** 移动版只保留一组自定义语音 API 配置。如果已经在用其他接口，先记下原来的服务地址、模型和音色。切换接口会解除密钥关联并清除授权，但不会删除 Obsidian 中保存的密钥。
 
-1. 在「设置 → Cozy Read Aloud Mobile → 语音引擎」中，将**朗读方式**设为**在线语音**，**语音服务**选**自定义语音 API (BYOK)**。
+1. 在「设置 → CozyCat Read Aloud Mobile → 语音引擎」中，将**朗读方式**设为**在线语音**，**语音服务**选**自定义语音 API (BYOK)**。
 2. 在**接口类型**中选 **OpenAI Realtime (experimental)**。保留预设地址和模型 `gpt-realtime-2.1-mini`，音色可以先试 `coral`。
 3. 在 **API 秘密**中通过 Obsidian 秘密存储保存并选择密钥。核对目标地址为 `api.openai.com`，了解费用与隐私提示后，开启**允许在线处理**。
 4. 点**测试朗读**。试听只发送界面上的示例短句，不读取笔记，但可能消耗 API 额度。

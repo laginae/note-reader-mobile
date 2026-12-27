@@ -2,15 +2,24 @@
 
 [English README](../../README.md) | [中文 README](../../README.zh-CN.md)
 
-## Clips
+## CozyCat Read Aloud Mobile previews
+
+- [Selected text](../images/cozycat-selection.gif) (15 s): use **Read selection** directly from the toolbar, then pause and resume.
+- [Mini outline](../images/cozycat-mini-outline.gif) (17 s): pin the outline, choose a heading, open the section actions and read one section. Pause and unpin, then resume from the optional floating cat.
+
+The silent previews use the plugin's mobile toolbar, outline and floating controls in a touch-layout browser simulation with fictional text. The host app, menus, selection gesture, highlighting and playback timing are illustrative. These are not phone recordings or voice benchmarks.
+
+两张无声预览使用插件的移动工具栏、迷你目录和悬浮按钮。示例为虚构的公开短文。应用外框、菜单外观、选区手势、高亮与播放时间为浏览器模拟，不代表手机真机操作或语音合成速度。
+
+## Earlier clips
 
 - [Playback controls](../images/mobile-controls-demo.gif), about 26 seconds: open the mobile action menu, choose **Reading toolbar**, read the current note, pause, resume, stop and close the toolbar.
 - [Selected text](../images/mobile-selection-demo.gif), about 29 seconds: open the toolbar, slowly select a passage, expand the player, choose **Read selection**, return with **Back to document** while playback continues, and close the reader.
 - [Document outline](../images/mobile-outline-demo.gif), about 30 seconds: open the outline, tap a heading to locate it below the toolbar, reopen the outline, select a reading range and choose **Read section**.
 
-All three GIFs are silent, looping, 440 × 876 pixels at 10 frames per second. The main README displays them at 340 pixels wide. Open any image to view its full resolution.
+The three earlier GIFs are silent loops, 440 × 876 pixels at 10 frames per second. Open any image to view its full resolution.
 
-## Recording Scope
+## Recording scope for the earlier clips
 
 Recorded on October 29, 2026 with **Cozy Read Aloud Mobile 0.4.0** in **Obsidian 1.14.4 on Windows**, using Obsidian's built-in mobile-layout emulation at a 440 × 820 viewport. This is the plugin's actual interface in an isolated public sample vault, not a reconstructed interface or an iPhone/iPad screen recording.
 

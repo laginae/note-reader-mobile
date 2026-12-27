@@ -1,4 +1,6 @@
-# Cozy Read Aloud Mobile
+<img src="docs/images/cozy-cat.png" alt="CozyCat Read Aloud Mobile: a cat listening with headphones and an open book" width="76" align="right">
+
+# CozyCat Read Aloud Mobile
 
 [English](README.md) | [简体中文](README.zh-CN.md)
 
@@ -12,41 +14,31 @@ Select a passage or start a chapter from the mini outline. To find another spot,
 
 Auto-follow and background playback are experimental and off by default. [Device compatibility](#device-validation)
 
-## Quick Demos
+## Quick demos
 
-**Open the toolbar, read, pause and close** (26 seconds).
+### Listen to a selection
 
-Silent demos recorded in Obsidian's mobile-layout simulation on Windows, not on a phone. [Recording details](docs/media/README.md).
+With the reading toolbar open, select a passage, choose **Read selection**, then tap **Play**.
 
-<img src="docs/images/mobile-controls-demo.gif" alt="Open the mobile reading toolbar, read a public sample note, pause, resume, stop and close the toolbar." width="340">
+<img src="docs/images/cozycat-selection.gif" alt="Choose Read selection in the mobile toolbar, play the highlighted paragraph, pause and resume." width="340">
 
-<details>
-<summary>Read selected text and return to your note (29 seconds)</summary>
+### Read a chapter from the mini outline
 
-Select a passage, expand the player, choose **Read selection**, then use **Back to document** to return without stopping playback. Selection gestures differ on real phones.
+Pin the outline and tap a heading. Open **Outline options**, tap the arrow beside the section name and choose **Read this section only**. You can pause in the outline and resume from the optional floating cat.
 
-<img src="docs/images/mobile-selection-demo.gif" alt="Select a public passage, expand the mobile player, read only the selection, return to the note and close the reader." width="340">
+<img src="docs/images/cozycat-mini-outline.gif" alt="Pin the mini outline, select a chapter, open section actions and start reading. Pause, unpin and tap the cat to resume." width="340">
 
-</details>
-
-<details>
-<summary>Jump to a heading and read a section (30 seconds)</summary>
-
-This earlier demo shows the full outline dialog, still available from the **Open PDF outline** command. The toolbar's outline button now opens the mini outline: tap a title to navigate, or use the section actions in the top **Outline options** to read from it or read only that section. Navigation does not start or restart playback.
-
-<img src="docs/images/mobile-outline-demo.gif" alt="Open the document outline, jump to a visible heading below the toolbar, select its range and read only that section." width="340">
-
-</details>
+[About these touch simulations and earlier demos](docs/media/README.md)
 
 ## Install and Start
 
-1. **Install the plugin.** Back up your vault first. In Obsidian 1.11.4 or later, open **Settings → Community plugins → Browse**, then install and enable [Cozy Read Aloud Mobile](https://community.obsidian.md/plugins/note-reader-mobile).
+1. **Install the plugin.** Back up your vault first. In Obsidian 1.11.4 or later, open **Settings → Community plugins → Browse**, then install and enable [CozyCat Read Aloud Mobile](https://community.obsidian.md/plugins/note-reader-mobile). Version 2.6.2 still uses **Cozy Read Aloud Mobile**.
 2. **Choose a voice.** Have OpenAI API credits? Try [OpenAI Realtime](#openai-realtime). To listen without a key, keep the default device voice.
-3. **Listen.** Open a note or a PDF with selectable text, tap the reader icon in the header and press Play. For just one passage, select it, expand the player and tap **Read selection**.
+3. **Listen.** Open a note or a PDF with selectable text. Run **Show reading toolbar** from the command palette. Choose **Read file** or **Read selection**, then tap **Play**.
 
 To browse and read local HTML files, install and enable **HTML Reader** as well. Avoid starting the desktop and mobile reader plugins at the same time in one vault.
 
-**Formerly Note and PDF Voice Reader for Mobile.** Same plugin, new name. Your settings and update path remain unchanged; no reinstall is required.
+Previously **Cozy Read Aloud Mobile**, originally **Note and PDF Voice Reader for Mobile**. The plugin ID, settings and update path are unchanged. No need to reinstall.
 
 ## Shadowing
 
@@ -98,7 +90,7 @@ Eligible ChatGPT Pro and Business subscribers can [claim API credits](https://he
 
 **Before switching:** Mobile keeps one custom speech API configuration. If you already use one, note its endpoint, model and voice first. Switching API types clears the key selection and permission, but doesn't delete the key from Obsidian.
 
-1. In **Settings → Cozy Read Aloud Mobile → Engine**, set **Reading method** to **Online speech** and **Speech service** to **Custom speech API (BYOK)**.
+1. In **Settings → CozyCat Read Aloud Mobile → Engine**, set **Reading method** to **Online speech** and **Speech service** to **Custom speech API (BYOK)**.
 2. Set **API type** to **OpenAI Realtime (experimental)**. Keep the preset endpoint and `gpt-realtime-2.1-mini` model. Try the default `coral` voice first.
 3. Under **API secret**, store and select your key in Obsidian's secret storage. Check that the destination is `api.openai.com`, review the costs and privacy notice, then turn on **Allow online processing**.
 4. Tap **Test voice**. This sends only the sample on screen, not your note. The test may use API credits.

@@ -13,7 +13,7 @@ class BackgroundAudioControls {
     if (!this.attached) {
       this.attached = true;
       if (this.Metadata) {
-        this.metadata = new this.Metadata({ title: 'Cozy Read Aloud', artist: '', album: '' });
+        this.metadata = new this.Metadata({ title: 'CozyCat Read Aloud', artist: '', album: '' });
         media.metadata = this.metadata;
       }
       const handlers = {
