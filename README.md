@@ -10,7 +10,7 @@ Select a passage or start a chapter from the mini outline. To find another spot,
 
 [Use OpenAI (experimental)](#openai-realtime) · [Install and start](#install-and-start)
 
-[New in 2.6.2](docs/release-2.6.2.md): Safer HTML parsing and more consistent controls for the mini outline and floating player. [Previous release](docs/release-2.6.1.md)
+[New in 2.6.3](docs/release-2.6.3.md): Cozy Read Aloud Mobile is now **CozyCat Read Aloud Mobile**. Update as usual to keep your settings. [Previous release](docs/release-2.6.2.md)
 
 Auto-follow and background playback are experimental and off by default. [Device compatibility](#device-validation)
 

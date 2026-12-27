@@ -10,7 +10,7 @@
 
 [用 OpenAI 朗读（实验性）](#openai-realtime) · [安装与开始](#安装与开始)
 
-[2.6.2 更新说明](docs/release-2.6.2.md)：加强 HTML 解析的安全检查，改进迷你目录和悬浮按钮的显示与操作。[上一版](docs/release-2.6.1.md)
+[2.6.3 更新说明](docs/release-2.6.3.md)：Cozy Read Aloud Mobile 更名为 **CozyCat Read Aloud Mobile**。直接更新即可保留原有设置，无需重装。[上一版](docs/release-2.6.2.md)
 
 自动跟随和后台播放仍为实验性功能，默认关闭。[设备兼容性](#真机验证)
 
