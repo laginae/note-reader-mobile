@@ -15,7 +15,7 @@ assert.match(lock.packages['node_modules/@laginae/note-reader-core'].resolved, /
 function sources(dir) {
   return fs.readdirSync(dir, { withFileTypes: true }).flatMap(entry => {
     const target = path.join(dir, entry.name);
-    return entry.isDirectory() ? sources(target) : entry.name.endsWith('.js') ? [target] : [];
+    return entry.isDirectory() ? sources(target) : /\.m?js$/.test(entry.name) ? [target] : [];
   });
 }
 const files = sources(path.join(root, 'src'));

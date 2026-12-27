@@ -8,7 +8,7 @@ Select a passage or start a chapter from the mini outline. To find another spot,
 
 [Use OpenAI (experimental)](#openai-realtime) · [Install and start](#install-and-start)
 
-[2.6.1](docs/release-2.6.1.md) fixes the shadow on the full-body cat. [New in 2.6.0](docs/release-2.6.0.md): Full-body cat, natural pauses and a refreshable voice catalog.
+[New in 2.6.2](docs/release-2.6.2.md): Safer HTML parsing and more consistent controls for the mini outline and floating player. [Previous release](docs/release-2.6.1.md)
 
 Auto-follow and background playback are experimental and off by default. [Device compatibility](#device-validation)
 

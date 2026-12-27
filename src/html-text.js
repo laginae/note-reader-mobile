@@ -1,5 +1,5 @@
 'use strict';
-const { parseDocument } = require('htmlparser2');
+const { parseBoundedHtml } = require('./html-parser.mjs');
 const { skipTable, omission, formatTableForSpeech } = require('@laginae/note-reader-core');
 const MAX_HTML_BYTES = 20 * 1024 * 1024, MAX_HTML_TEXT = 2_000_000, MAX_HTML_NODES = 100_000;
 const OMIT = new Set(['head', 'script', 'style', 'template', 'noscript', 'svg', 'canvas', 'iframe', 'object', 'embed', 'audio', 'video', 'nav', 'footer', 'form', 'input', 'button', 'select', 'textarea']);
@@ -76,10 +76,13 @@ function extractHtmlTree(root, range = null, options = {}) {
   }).filter((h) => h.title && h.offset >= 0), selected: start !== null && end > start ? whitespace(raw.slice(start, end)) : '',
     fromSelection: start !== null && end > start ? whitespace(raw.slice(start)) : '' };
 }
-function extractHtmlText(source, options = {}) {
+function parseHtmlSource(source, options = {}) {
   if (new TextEncoder().encode(source).byteLength > MAX_HTML_BYTES) throw new Error('HTML exceeds the 20 MiB limit.');
   // A source parser never executes scripts, creates a browsing context or loads external resources.
-  return extractHtmlTree(parseDocument(source, { decodeEntities: true }), null, options).text;
+  return extractHtmlTree(parseBoundedHtml(source, MAX_HTML_NODES), null, options);
+}
+function extractHtmlText(source, options = {}) {
+  return parseHtmlSource(source, options).text;
 }
 function htmlReaderDocument(view) {
   try {
@@ -97,7 +100,7 @@ function captureHtmlSelection(doc) {
     return result.selected ? { text: result.selected, htmlFrom: result.fromSelection, pageNumber: 1 } : null;
   } catch { return null; }
 }
-module.exports = { MAX_HTML_BYTES, isHtmlFile, extractHtmlText, extractHtmlTree, htmlReaderDocument, captureHtmlSelection };
+module.exports = { MAX_HTML_BYTES, isHtmlFile, parseHtmlSource, extractHtmlText, extractHtmlTree, htmlReaderDocument, captureHtmlSelection };
 
 /*!
  * htmlparser2: Copyright 2010, 2011, Chris Winberry <chris@winberry.net>.

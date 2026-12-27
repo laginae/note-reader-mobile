@@ -1,6 +1,5 @@
 'use strict';
-const { parseDocument } = require('htmlparser2');
-const { extractHtmlTree, MAX_HTML_BYTES } = require('./html-text');
+const { parseHtmlSource } = require('./html-text');
 function markdownOutline(source, cachedHeadings) {
   const lines = source.split('\n'), offsets = []; let offset = 0;
   for (const line of lines) { offsets.push(offset); offset += line.length + 1; }
@@ -20,8 +19,7 @@ function markdownOutline(source, cachedHeadings) {
   return { kind: 'markdown', source: 'headings', text: source, entries: headings.map((h) => ({ title: h.heading, level: h.level, line: h.position.start.line, offset: offsets[h.position.start.line] })).filter((h) => Number.isInteger(h.offset)) };
 }
 function htmlOutline(source, options = {}) {
-  if (new TextEncoder().encode(source).byteLength > MAX_HTML_BYTES) throw new Error('HTML exceeds the 20 MiB limit.');
-  const result = extractHtmlTree(parseDocument(source, { decodeEntities: true }), null, options);
+  const result = parseHtmlSource(source, options);
   return { kind: 'html', source: 'headings', text: result.text, entries: result.headings };
 }
 function sectionText(data, index, remaining) {

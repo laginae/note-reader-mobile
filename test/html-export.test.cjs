@@ -11,6 +11,18 @@ test('HTML source parsing decodes entities and preserves paragraphs without scri
   assert.doesNotMatch(text, /Metadata|Menu|throw|Action|Hidden|Secret|example/);
 });
 
+test('HTML parsing bounds nesting even in omitted content without limiting normal sibling lists', () => {
+  const nested = '<nav>' + '<div>'.repeat(520) + 'hidden';
+  assert.throws(() => extractHtmlText(nested), /depth limit/);
+  assert.equal(extractHtmlText('<span></span>'.repeat(800) + '<p>Safe &amp; visible</p>'), 'Safe & visible');
+});
+
+test('the mobile outline applies the same source limits as reading', () => {
+  const { htmlOutline } = require('../src/document-outline');
+  assert.throws(() => htmlOutline('<nav>' + '<div>'.repeat(520)), /depth limit/);
+  assert.throws(() => htmlOutline('<nav>' + '<br>'.repeat(100000)), /too many elements/);
+});
+
 test('HTML tables honor academic omission settings and explicit all mode', () => {
   const table = `<table><caption>Measurements</caption><tr><th>Unit</th><th>Value</th></tr>${Array.from({ length: 20 }, (_, i) => `<tr><td>${i}</td><td>${i + 10}</td></tr>`).join('')}</table>`;
   assert.doesNotMatch(extractHtmlText(table, { academicTableMode: 'skip', academicSkipNotice: false }), /10;|19;/);
