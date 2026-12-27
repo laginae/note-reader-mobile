@@ -212,7 +212,7 @@ function onlineConfiguration(settings) {
   const engine = s.speechEngine;
   if (engine === 'byok') return JSON.stringify([engine, byokConsentFingerprint(s.byokProfile), hasByokConsent(s.byokProfile)]);
   const prefix = engine === 'remote-cosyvoice' ? 'remote' : engine === 'openrouter' ? 'openRouter' : engine;
-  return JSON.stringify([engine, Object.keys(s).filter(key => key.startsWith(prefix)).sort().map(key => [key, s[key]])]);
+  return JSON.stringify([engine, engine==='openrouter' && s.strictSpeechRoutes, Object.keys(s).filter(key => key.startsWith(prefix)).sort().map(key => [key, s[key]])]);
 }
 
 async function synthesizeOnlineChunk(text, settings, app, requestFn, getCurrentSettings = () => settings, context = {}) {

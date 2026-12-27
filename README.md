@@ -8,7 +8,7 @@ Select a passage or start a chapter from the mini outline. To find another spot,
 
 [Use OpenAI (experimental)](#openai-realtime) · [Install and start](#install-and-start)
 
-[New in 2.5.0](docs/release-2.5.0.md): Choose a static or animated orange cat for the floating pause and resume button.
+[New in 2.6.0](docs/release-2.6.0.md): Full-body cat, natural pauses and a refreshable voice catalog.
 
 Auto-follow and background playback are experimental and off by default. [Device compatibility](#device-validation)
 
@@ -54,6 +54,10 @@ Open **Reading, outline and export → Shadowing** in the player panel, or use t
 
 Online repeats reuse the audio, but splitting new text by sentence can increase initial requests. Buffered parts without sentence timing and sentences split by length limits repeat by audio part. If the complete selection is no longer buffered, the loop ends. The device's system voice speaks again for each pass without using a plugin API. [Details](docs/release-2.4.0.md)
 
+**Full-body orange cat.** Under More floating control options select the full-body style. Choose 48, 64 or 80 px, adjust the motion, allow dragging or rest after a 30-second pause. Dragging is off by default.
+
+**Parentheses in prose.** Keep the words with natural pauses, leave punctuation unchanged, or omit asides. Check the local preview before omitting important details.
+
 **An optional orange cat.** Turn on **Floating playback controls**, then open **More floating control options → Floating playback button style**. Choose **Orange cat · Static** or **Orange cat · Animated**. The cat listens with eyes closed and opens them when paused. The headphones stay still when reduced motion is enabled. The standard icon remains the default.
 
 **Practice without opening settings.** While shadowing, step between sentences or audio parts, pause, skip a wait or exit. Recalling the repeat count and pause is optional; a new reading never enters practice automatically. With floating controls enabled, pick up to three actions in **More floating control options**. Replay, Locate, Previous/Next segment and practice actions are available. The extra buttons stay hidden until selected or if space is tight.
@@ -69,6 +73,8 @@ Online repeats reuse the audio, but splitting new text by sentence can increase 
 Create a key in the [MiMo console](https://platform.xiaomimimo.com/), select its Obsidian secret, and enable processing. The default voice is **冰糖 (Bing Tang, Chinese female)**; **白桦 (Bai Hua)** remains available for Chinese and English, and existing voice choices are preserved. MiMo uses conservative 200-character chunks and rejects incomplete generation instead of silently advancing. This is a client-side limit, not an advertised provider maximum. Pricing/promotions may change; no permanent free-service guarantee is made. See the [official synthesis guide](https://mimo.mi.com/docs/en-US/quick-start/usage-guide/audio/speech-synthesis-v2.5).
 
 ### OpenRouter
+
+Refresh the public voice list manually. Strict endpoint filtering uses a catalog less than one hour old and excludes safety retention. Also choose ZDR only for Google and other models in [account settings](https://openrouter.ai/settings/privacy), with content logging and sharing disabled. [ZDR requests depend on account policy](https://openrouter.ai/docs/guides/features/zdr); no training does not mean no retention.
 
 Choose **OpenRouter** under **Speech service**, select your API secret, model and voice, then turn on **Allow online processing**.
 

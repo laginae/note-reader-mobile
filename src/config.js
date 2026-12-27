@@ -14,7 +14,9 @@ const DEFAULT_OPENROUTER_VOICE = 'bf_emma';
 const OPENROUTER_ENDPOINT = 'https://openrouter.ai/api/v1/audio/speech';
 const ONLINE_CHUNK_LIMITS = [200, 400, 800];
 const SPEECH_ENGINES = ['system', 'azure', 'openrouter', 'mimo', 'remote-cosyvoice', 'byok'];
+const routerCatalog = require('@laginae/note-reader-core/speech-catalog');
 const OPENROUTER_DEFAULT_VOICES = Object.freeze({
+  ...Object.fromEntries(routerCatalog.PRESETS.map(p=>[p.id,p.voices[0]])),
   ...Object.fromEntries(ELEVENLABS_MODELS.map(([model, voice]) => [model, voice])),
   'hexgrad/kokoro-82m': 'bf_emma',
   'microsoft/mai-voice-2': 'en-US-Harper:MAI-Voice-2',
@@ -34,6 +36,7 @@ const MICROSOFT_VOICES = [
 ];
 
 const OPENROUTER_MODELS = [
+  ...routerCatalog.PRESETS.map(p=>[p.id,p.name+' (preview)',p.name+'（试用）']),
   ...ELEVENLABS_MODELS.map(([model, , en, zh]) => [model, en, zh]),
   ['hexgrad/kokoro-82m', 'Kokoro 82M - low cost, broad voice choice', 'Kokoro 82M - 成本较低、音色丰富'],
   ['microsoft/mai-voice-2', 'Microsoft MAI-Voice-2 - expressive long-form voice', 'Microsoft MAI-Voice-2 - 表现力较强、适合长文'],
@@ -42,6 +45,7 @@ const OPENROUTER_MODELS = [
 ];
 
 const OPENROUTER_VOICES = {
+  ...Object.fromEntries(routerCatalog.PRESETS.map(p=>[p.id,p.voices.map(id=>[id,id,id])])),
   ...Object.fromEntries(ELEVENLABS_MODELS.map(([model]) => [model, ELEVENLABS_VOICES])),
   'hexgrad/kokoro-82m': [
     ['zf_xiaoxiao', 'Xiaoxiao (Chinese female)', '小晓（中文女声）'],
@@ -91,6 +95,8 @@ const DEFAULT_SETTINGS = Object.freeze({
   readingFloatingToolbar: false,
   floatingPauseButton: false,
   floatingButtonStyle: 'standard',
+  ...require('./cat-button').petSettings(),
+  proseBrackets:'natural', strictSpeechRoutes:false,
   floatingStopButton: true,
   floatingSeekButtons: false,
   floatingSpeedButtons: false,
@@ -199,6 +205,9 @@ function normalizeSettings(value) {
     backgroundAudio: source.backgroundAudio === true,
     readingFloatingToolbar: source.readingFloatingToolbar === true,
     floatingPauseButton: source.floatingPauseButton === true,
+    proseBrackets:require('@laginae/note-reader-core/prose').proseMode(source.proseBrackets),
+    strictSpeechRoutes: source.strictSpeechRoutes===true,
+    ...require('./cat-button').petSettings(source),
     floatingButtonStyle: require('./cat-button').floatingStyle(source.floatingButtonStyle),
     floatingStopButton: source.floatingStopButton !== false,
     floatingSeekButtons: source.floatingSeekButtons === true,
@@ -292,8 +301,7 @@ function buildOpenRouterRequestBody(text, settings = {}, context = {}) {
     response_format: 'mp3',
     speed: 1,
     provider: {
-      data_collection: 'deny',
-      zdr: true,
+      ...routerCatalog.routerPolicy(model,settings.strictSpeechRoutes),
       ...contextOptions(settings, context),
     },
   };
@@ -317,12 +325,17 @@ function requireHttpsEndpoint(value) {
 }
 
 function getOpenRouterVoices(model) {
-  return OPENROUTER_VOICES[normalizeOpenRouterModel(model)] || [];
+  const id=normalizeOpenRouterModel(model);
+  const voices=[...(OPENROUTER_VOICES[id] || [])];
+  for(const voice of routerCatalog.currentCatalog()?.get(id)?.voices || []) {
+    if(!voices.some(row=>row[0]===voice)) voices.push([voice,voice,voice]);
+  }
+  return voices;
 }
 
 function getDefaultOpenRouterVoice(model) {
   const normalizedModel = normalizeOpenRouterModel(model);
-  return OPENROUTER_DEFAULT_VOICES[normalizedModel] || DEFAULT_OPENROUTER_VOICE;
+  return OPENROUTER_DEFAULT_VOICES[normalizedModel] || routerCatalog.currentCatalog()?.get(normalizedModel)?.voices[0] || DEFAULT_OPENROUTER_VOICE;
 }
 
 module.exports = {

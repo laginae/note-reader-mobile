@@ -25,7 +25,7 @@ function mobileMiniAdapter(plugin) {
     busy: () => Boolean(plugin.exportModal?.busy), valid,
     playback: () => {
       const active = !!plugin.queue?.items.length && !['complete', 'error'].includes(plugin.queue.status) && !plugin.exportModal?.busy;
-      return { active, session: plugin.sessionId, paused: !!plugin.pauseRequested,
+      return { active, completed:plugin.queue?.status==='complete', session: plugin.sessionId, paused: !!plugin.pauseRequested,
         preparing: ['synthesizing','extracting'].includes(plugin.phaseOverride || plugin.queue?.status) || !!plugin.activeAudio?.noteReaderPendingMetadata,
         resting: !!plugin.practice?.waiting,
         canToggle: active && plugin.phaseOverride !== 'extracting', canStop: active, canSeek: active && !!plugin.canSeekAudio?.(),

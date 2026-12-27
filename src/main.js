@@ -513,8 +513,8 @@ class NoteReaderMobilePlugin extends Plugin {
 
   speechConfigurationKey() {
     // Reading preferences shape the next prepared text, not the current voice session.
-    const { resumeRewindSeconds, naturalPauses, readingProfile, academicMathMode, academicMathStyle, academicIntervalStyle, academicFunctionStyle, academicTableMode, academicTableRepeatHeaders, academicSkipNotice, ...other } = this.settings;
-    const { miniOutlineMode, miniOutlineSide, miniOutlineHover, miniOutlineDepth, miniOutlineTransparent, miniOutlineDoubleClick, miniOutlineWidth, miniOutlineTitleLines, miniOutlineStartup, miniOutlinePlaybackDisplay, miniOutlineCollapsedStyle, floatingPauseButton, floatingButtonStyle, floatingStopButton, floatingSeekButtons, floatingSpeedButtons, floatingRightClickVolume, floatingExtra1, floatingExtra2, floatingExtra3, practicePreset, ocrEnabled, readingHighlight, readingFollow, persistentAudioCache, backgroundAudio, readingContextMenu, readingFloatingToolbar, readingFloatingAction, speed, volume, settingsLanguage, readingPositions, rememberReadingPosition, chunkLimits, stripMarkdown, mathReadingLanguage, pdfSkipHeaders, pdfFootnoteMode, speechTerms, speechTermsEnabled, ...speech } = other;
+    const { resumeRewindSeconds, naturalPauses, proseBrackets, readingProfile, academicMathMode, academicMathStyle, academicIntervalStyle, academicFunctionStyle, academicTableMode, academicTableRepeatHeaders, academicSkipNotice, ...other } = this.settings;
+    const { miniOutlineMode, miniOutlineSide, miniOutlineHover, miniOutlineDepth, miniOutlineTransparent, miniOutlineDoubleClick, miniOutlineWidth, miniOutlineTitleLines, miniOutlineStartup, miniOutlinePlaybackDisplay, miniOutlineCollapsedStyle, floatingPauseButton, floatingButtonStyle, catSize, catMotion, catDrag, catSleep, floatingStopButton, floatingSeekButtons, floatingSpeedButtons, floatingRightClickVolume, floatingExtra1, floatingExtra2, floatingExtra3, practicePreset, ocrEnabled, readingHighlight, readingFollow, persistentAudioCache, backgroundAudio, readingContextMenu, readingFloatingToolbar, readingFloatingAction, speed, volume, settingsLanguage, readingPositions, rememberReadingPosition, chunkLimits, stripMarkdown, mathReadingLanguage, pdfSkipHeaders, pdfFootnoteMode, speechTerms, speechTermsEnabled, ...speech } = other;
     return JSON.stringify(speech);
   }
 
@@ -2638,6 +2638,7 @@ class NoteReaderMobileSettingTab extends PluginSettingTab {
     }
 
     if (this.plugin.settings.speechEngine === 'openrouter') {
+      require('./catalog-settings').addCatalogSettings(containerEl,this.plugin,Setting,()=>this.display());
       const elevenModel = ELEVENLABS_MODELS.find(([id]) => id === this.plugin.settings.openRouterModel);
       this.engineConsentSetting = new Setting(containerEl)
         .setName(ui.consent)
@@ -2651,7 +2652,11 @@ class NoteReaderMobileSettingTab extends PluginSettingTab {
         .setName(ui.model)
         .setDesc(elevenModel ? elevenModel[languageIndex === 2 ? 5 : 4] : '')
         .addDropdown((dropdown) => {
-          OPENROUTER_MODELS.forEach((model) => dropdown.addOption(model[0], model[languageIndex]));
+          const choices=new Map(OPENROUTER_MODELS.map(m=>[m[0],m[languageIndex]]));
+          for(const {id,name} of require('./catalog-client').catalogChoices()) if(!choices.has(id)) choices.set(id,name);
+          const saved=this.plugin.settings.openRouterModel;
+          if(!choices.has(saved)) choices.set(saved,saved);
+          for(const [id,name] of choices)dropdown.addOption(id,name);
           dropdown.setValue(this.plugin.settings.openRouterModel).onChange(async (value) => {
             this.plugin.settings.openRouterModel = value;
             this.plugin.settings.openRouterVoice = getDefaultOpenRouterVoice(value);
@@ -2670,8 +2675,10 @@ class NoteReaderMobileSettingTab extends PluginSettingTab {
       new Setting(containerEl)
         .setName(ui.voice)
         .addDropdown((dropdown) => {
-          getOpenRouterVoices(this.plugin.settings.openRouterModel)
-            .forEach((voice) => dropdown.addOption(voice[0], voice[languageIndex]));
+          const list=getOpenRouterVoices(this.plugin.settings.openRouterModel);
+          const saved=this.plugin.settings.openRouterVoice;
+          if(!list.some(v=>v[0]===saved))dropdown.addOption(saved,saved);
+          list.forEach((voice) => dropdown.addOption(voice[0], voice[languageIndex]));
           dropdown.setValue(this.plugin.settings.openRouterVoice).onChange(async (value) => {
             this.plugin.settings.openRouterVoice = value;
             await this.plugin.saveSettings();
@@ -2815,6 +2822,17 @@ class NoteReaderMobileSettingTab extends PluginSettingTab {
     const refreshPreview = require('./academic-preview').addAcademicPreview(containerEl, this.plugin.settings.settingsLanguage,
       sample => this.plugin.prepareText(sample));
     const saveAcademic = () => { refreshPreview(); return this.plugin.saveSettings(); };
+    const zhProse=this.plugin.settings.settingsLanguage==='chinese';
+    new Setting(containerEl).setName(zhProse?'正文括号读法':'Parentheses in prose')
+      .setDesc(zhProse?'默认保留内容并自然停顿。跳过内容可能丢失重要条件。公式另按公式设置处理。下次朗读生效。'
+        :'Natural pauses keep the words. Omitting asides may remove important conditions. Math has separate rules. Applies next reading.')
+      .addDropdown(d=>d.addOption('natural',zhProse?'自然停顿（默认）':'Natural pauses')
+        .addOption('omit',zhProse?'跳过括号及内容':'Omit asides')
+        .addOption('keep',zhProse?'保留原始标点':'Keep punctuation')
+        .setValue(this.plugin.settings.proseBrackets || 'natural').onChange(async value=>{
+          this.plugin.settings.proseBrackets=require('@laginae/note-reader-core/prose').proseMode(value);
+          await saveAcademic();
+        }));
     addSpeechTermsSettings(containerEl, this.plugin);
     new Setting(containerEl)
       .setName(ui.stripMarkdown)

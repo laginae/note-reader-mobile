@@ -16,7 +16,9 @@ test('preview is lazy, uses fixed examples and the mobile speech formatter, and 
     calls++;return sanitizeAcademicTextForSpeech(sample,settings);
   });
   const box=doc.querySelector('details'), outputs=doc.querySelectorAll('dd');
-  refresh(); assert.equal(calls,0); box.open=true; refresh(); assert.equal(calls,3);
+  refresh(); assert.equal(calls,0); box.open=true; refresh(); assert.equal(calls,4);
+  assert.match(outputs[3].textContent,/meeting, tentative, is/);
+  settings.proseBrackets='omit';refresh();assert.doesNotMatch(outputs[3].textContent,/tentative/);
   assert.match(outputs[0].textContent,/f of x/); assert.match(outputs[1].textContent,/excluding/);
   const original=outputs[2].textContent;
   Object.assign(settings,{academicFunctionStyle:'compact',academicIntervalStyle:'range',academicTableRepeatHeaders:false}); refresh();
