@@ -2,7 +2,7 @@
 
 适用版本：Cozy Read Aloud Mobile 0.9.3。更新日期：2026-12-12。
 
-本轮以 2.4.0 为准，建议先用公开的 [英文短文](mobile-public-sample.md) 测试系统语音。旧版的[窗口跟随](release-0.9.3.md)、[续读与 PDF](acceptance-0.9.2.zh-CN.md)用例仍适用。
+本轮以 2.4.0 为准，建议先用公开的 [英文短文](mobile-public-sample.md) 测试系统语音。旧版的[窗口跟随](releases/0.9.3.md)、[续读与 PDF](acceptance-0.9.2.zh-CN.md)用例仍适用。
 
 ### 2.4.0 专项：均待真机验收
 
