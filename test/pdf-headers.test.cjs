@@ -5,6 +5,22 @@ const { edgeCandidates, recurringEdges, filterPageHeaders } = require('../src/pd
 const { extractPdfPages } = require('../src/pdf-extractor');
 
 const viewport = { width: 600, height: 800, rotation: 0, viewBox: [0, 0, 600, 800] };
+test('streaming learns both headers after a cover and only requests drawing evidence for a note',async()=>{
+  const ops={constructPath:91,transform:12,stroke:20}, calls=[], pages=[];
+  const pdf={numPages:7,getPage:async n=>({
+    getViewport:()=>viewport,
+    getTextContent:async()=>({items:[item(n===1?'Unique cover':n%2?'Odd title':'Even title',30,770,8),
+      item('Body mentions Odd title and Even title.',30,600),item('Final paragraph.',30,150),
+      ...(n===3?[item('1 Example note.',30,135,9.3)]:[])]}),
+    getOperatorList:async()=>{calls.push(n);return {fnArray:[12,91],argsArray:[[1,0,0,-1,30,145],[20,[Float32Array.of(0,0,0,1,50,0)]]]};}
+  })};
+  await extractPdfPages({vault:{readBinary:async()=>new ArrayBuffer(1)}},{extension:'pdf'},{
+    loadPdfJs:async()=>({OPS:ops,getDocument:()=>({promise:Promise.resolve(pdf)})}),onBatch:batch=>pages.push(...batch)});
+  assert.deepEqual(calls,[3]);
+  assert.equal(pages.length,7);
+  assert.ok(pages.slice(1).every(p=>p.text.startsWith('Body mentions Odd title and Even title.')));
+  assert.equal(pages[2].layout.lines.at(-1).footnote,true);
+});
 function item(str, x, y, size = 10) {
   return { str, width: Math.min(230, str.length * 5), height: size, transform: [size, 0, 0, size, x, y] };
 }

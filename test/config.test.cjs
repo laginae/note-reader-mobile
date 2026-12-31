@@ -142,7 +142,7 @@ test('normalization retains only secret names, not unknown raw fields', () => {
     speed: 99,
   });
   assert.equal(settings.azureSecretName, 'azure-speech-key');
-  assert.equal(settings.speed, 2);
+  assert.equal(settings.speed, 3);
   assert.equal(Object.prototype.hasOwnProperty.call(settings, 'apiKey'), false);
   assert.equal(normalizeSettings({ chunkLimits: 'invalid' }).chunkLimits, '200,400,800');
 });

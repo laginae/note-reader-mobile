@@ -10,7 +10,7 @@ Select a passage or start a chapter from the mini outline. To find another spot,
 
 [Install and start](#install-and-start) · [Voice options](#voice-options) · [User guide](docs/guide.md) · [Privacy](#privacy)
 
-[2.6.3](docs/releases/2.6.3.md) · Cozy Read Aloud Mobile is now **CozyCat Read Aloud Mobile**. Update in place to keep your settings. [Changelog](CHANGELOG.md)
+[3.0.0](docs/releases/3.0.0.md) · Set a sleep timer and start from your selection in Reading view. Update in place to keep your settings. [Changelog](CHANGELOG.md)
 
 Auto-follow and background playback are experimental and off by default. [Device compatibility](#device-validation)
 

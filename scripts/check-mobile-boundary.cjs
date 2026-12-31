@@ -10,7 +10,16 @@ assert.equal(manifest.isDesktopOnly, false, 'manifest.json must set isDesktopOnl
 assert.equal(manifest.version, pkg.version);
 assert.equal(manifest.version, lock.version);
 assert.equal(manifest.version, lock.packages[''].version);
-assert.match(lock.packages['node_modules/@laginae/note-reader-core'].resolved, /^git\+https:\/\/github\.com\/laginae\/note-reader-core\.git#[a-f0-9]{40}$/);
+const core = lock.packages['node_modules/@laginae/note-reader-core'];
+if (pkg.dependencies['@laginae/note-reader-core'] === 'file:../note-reader-core' && !process.env.CI) {
+  // Local cross-repository development only. CI always requires a published, pinned revision.
+  assert.equal(core.resolved, 'file:../note-reader-core');
+  assert.equal(core.version, require('../../note-reader-core/package.json').version);
+  assert.equal(core.version, require('../node_modules/@laginae/note-reader-core/package.json').version);
+  require('../../note-reader-core/scripts/check-mobile-boundary.cjs').checkMobileBoundary();
+} else {
+  assert.match(core.resolved, /^git\+https:\/\/github\.com\/laginae\/note-reader-core\.git#[a-f0-9]{40}$/);
+}
 
 function sources(dir) {
   return fs.readdirSync(dir, { withFileTypes: true }).flatMap(entry => {

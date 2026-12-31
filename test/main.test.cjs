@@ -32,7 +32,10 @@ Module._load = function loadWithObsidianMock(request, parent, isMain) {
 
 let pluginModule;
 try {
-  pluginModule = require('../main');
+  const shipped = require('../main');
+  assert.deepEqual(Object.keys(shipped), ['default']);
+  assert.equal(Object.getPrototypeOf(shipped.default.prototype), MockPlugin.prototype);
+  pluginModule = require('../src/main');
 } finally {
   Module._load = originalLoad;
 }

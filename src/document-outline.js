@@ -1,22 +1,27 @@
 'use strict';
 const { parseHtmlSource } = require('./html-text');
+const { maskMarkdownNonSpeech } = require('@laginae/note-reader-core/markdown-syntax');
+
 function markdownOutline(source, cachedHeadings) {
-  const lines = source.split('\n'), offsets = []; let offset = 0;
-  for (const line of lines) { offsets.push(offset); offset += line.length + 1; }
-  let headings = cachedHeadings;
-  if (!Array.isArray(headings)) {
-    headings = []; let fence = null, frontmatter = lines[0]?.trim() === '---';
-    lines.forEach((line, index) => {
-      if (frontmatter) { if (index && /^(---|\.\.\.)\s*$/.test(line)) frontmatter = false; return; }
-      const marker = line.match(/^ {0,3}(`{3,}|~{3,})/);
-      if (marker) { if (!fence) fence = marker[1]; else if (marker[1][0] === fence[0] && marker[1].length >= fence.length) fence = null; return; }
-      if (fence) return;
-      const atx = line.match(/^ {0,3}(#{1,6})\s+(.+?)\s*#*\s*$/);
-      if (atx) headings.push({ heading: atx[2], level: atx[1].length, position: { start: { line: index } } });
-      else if (index && /^ {0,3}(?:=+|-+)\s*$/.test(line) && lines[index - 1].trim()) headings.push({ heading: lines[index - 1].trim(), level: line.trim()[0] === '=' ? 1 : 2, position: { start: { line: index - 1 } } });
-    });
+  const masked = maskMarkdownNonSpeech(source);
+  const lines = masked.split(/\r\n?|\n/), offsets = [0], entries = [];
+  for (const nl of masked.matchAll(/\r\n?|\n/g)) offsets.push(nl.index + nl[0].length);
+  const cached = Array.isArray(cachedHeadings) && cachedHeadings.length
+    ? new Map(cachedHeadings.map(h => [h.position?.start?.line, h])) : null;
+  for (let line = 0; line < lines.length; line++) {
+    const value = lines[line], offset = offsets[line], heading = cached?.get(line);
+    if (!value.trim() || (cached && !heading)) continue;
+    const atx = /^ {0,3}(#{1,6})(?=[ \t]|$)/.exec(value);
+    const underline = /^ {0,3}(=+|-+)[ \t]*$/.exec(lines[line + 1] || '');
+    if (!atx && (!underline || /^ {0,3}(?:-+|=+)[ \t]*$/.test(value))) continue;
+    const level = atx ? atx[1].length : underline[1][0] === '=' ? 1 : 2;
+    let title = atx ? value.slice(atx[0].length).replace(/[ \t]+#+[ \t]*$/, '').trim() : value.trim();
+    if (!title || (heading && heading.level !== level)) continue;
+    // Never copy a cached title verbatim over a masked inline comment.
+    if (source.slice(offset, offset + value.length) !== value) title = title.replace(/[ \t]+/g, ' ');
+    entries.push({ title, level, line, offset });
   }
-  return { kind: 'markdown', source: 'headings', text: source, entries: headings.map((h) => ({ title: h.heading, level: h.level, line: h.position.start.line, offset: offsets[h.position.start.line] })).filter((h) => Number.isInteger(h.offset)) };
+  return { kind: 'markdown', source: 'headings', text: source, entries };
 }
 function htmlOutline(source, options = {}) {
   const result = parseHtmlSource(source, options);

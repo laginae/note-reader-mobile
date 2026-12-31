@@ -1,6 +1,6 @@
 # CozyCat Read Aloud Mobile · Changelog / 更新日志
 
-[English](README.md) · [简体中文](README.zh-CN.md) · [Latest release / 最新发布](https://github.com/laginae/note-reader-mobile/releases/latest) · [2.x](#2x) · [0.x](#0x)
+[English](README.md) · [简体中文](README.zh-CN.md) · [Latest release / 最新发布](https://github.com/laginae/note-reader-mobile/releases/latest) · [3.x](#3x) · [2.x](#2x) · [0.x](#0x)
 
 Previously **Cozy Read Aloud Mobile**, originally **Note and PDF Voice Reader for Mobile**. The plugin ID, settings and update path are unchanged. No need to reinstall.
 
@@ -13,6 +13,14 @@ Versions are listed newest first. **Notes** open the original write-up; **GitHub
 The [compatibility map](versions.json) also lists 0.1.0, without a separate note or public release.
 
 另有 0.1.0 记录在[兼容性清单](versions.json)中，未找到独立说明或公开发布页。
+
+## 3.x
+
+### 3.0
+
+| Version / 版本 | Date / 日期 | Notes / 说明 | Release / 发布 |
+| --- | --- | --- | --- |
+| 3.0.0 | 2026-12-31 | [Sleep timer, selections and outlines / 睡眠定时、选区与目录](docs/releases/3.0.0.md) | [GitHub](https://github.com/laginae/note-reader-mobile/releases/tag/3.0.0) |
 
 ## 2.x
 

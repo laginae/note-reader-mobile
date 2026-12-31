@@ -10,6 +10,13 @@ function ocrInstallLinks(version) {
   return { download:tag ? repo+'/releases/download/'+tag+'/cozy-mobile-ocr-resources.zip' : repo+'/releases',
     guide:repo+'/blob/'+(tag || 'main')+'/docs/local-ocr.md' };
 }
+// Keep host-specific resource paths outside the shared portable OCR source.
+async function loadOcrPdf() {
+  const lib=await loadPdfJs();
+  return {getDocument:({data})=>lib.getDocument({
+    ...require('./pdf-document-options').pdfDocumentOptions(data),isEvalSupported:false
+  })};
+}
 function openOcr(plugin,file=plugin.getActiveFile()) {
   if(!plugin.settings.ocrEnabled){new Notice(t(plugin,'请在“阅读内容 → 本机 OCR（实验性）”中查看资源包和安装说明，再启用 OCR。','See the resource pack and installation guide under Reading content > Local OCR (experimental) before enabling OCR.'));return;}
   if(!supported(file)){new Notice(t(plugin,'请打开 PDF、PNG、JPEG 或 WebP 图片。','Open a PDF, PNG, JPEG or WebP image.'));return;}
@@ -22,14 +29,15 @@ function openOcr(plugin,file=plugin.getActiveFile()) {
         source:{name:file.name,extension:file.extension.toLowerCase(),size:file.stat.size,async read(){verify();const bytes=await plugin.app.vault.readBinary(file);verify();return bytes;},verify},
         loadResources:async signal=>{try{const adapter=plugin.app.vault.adapter,root=plugin.manifest.dir||`${plugin.app.vault.configDir}/plugins/${plugin.manifest.id}`,resource=`${root}/ocr-assets/resources.json`;
           const stat=await adapter.stat(resource);if(signal.aborted)throw Error('OCR_CANCELLED');if(!stat||stat.size>32*1024*1024)throw Error('OCR_RESOURCES');return await adapter.readBinary(resource);
-        }catch(error){if(signal.aborted)throw error;throw Error('OCR_RESOURCES');}},loadPdf:loadPdfJs,layout:items=>extractPdfTextLayout(items),onClose:()=>this.close(),
+        }catch(error){if(signal.aborted)throw error;throw Error('OCR_RESOURCES');}},loadPdf:loadOcrPdf,layout:items=>extractPdfTextLayout(items),onClose:()=>this.close(),
         onRead:async text=>plugin.runSafely(async()=>{await plugin.activateView();plugin.startTextSession(text,{kind:'ocr',sourceLabel:`${file.basename||file.name} (OCR)`});})});}
     onClose(){this.form?.dispose();if(plugin.ocrModal===this)plugin.ocrModal=null;}
   }
   plugin.ocrModal=new OcrModal(plugin.app);plugin.ocrModal.open();
 }
 function registerOcr(plugin){
-  plugin.addCommand({id:'ocr-read-file',name:'Recognize PDF or image text (experimental OCR)',icon:'scan-text',callback:()=>openOcr(plugin)});
+  require('./command-language').localizedCommands(plugin)('识别 PDF 或图片文字（实验性 OCR）',
+    {id:'ocr-read-file',name:'Recognize PDF or image text (experimental OCR)',icon:'scan-text',callback:()=>openOcr(plugin)});
   plugin.registerEvent(plugin.app.workspace.on('file-menu',(menu,file)=>{if(plugin.settings.ocrEnabled&&supported(file))menu.addItem(item=>item.setTitle(t(plugin,'识别并朗读（实验性 OCR）','Recognize and read (experimental OCR)')).setIcon('scan-text').onClick(()=>openOcr(plugin,file)));}));
   plugin.register(()=>plugin.ocrModal?.close());
 }

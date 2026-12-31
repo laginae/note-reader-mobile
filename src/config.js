@@ -9,12 +9,11 @@ const MIMO_ENDPOINT = 'https://api.xiaomimimo.com/v1/chat/completions';
 const MIMO_VOICES = ['白桦', '苏打', '冰糖', '茉莉', 'Dean', 'Milo', 'Mia', 'Chloe'];
 
 const DEFAULT_AZURE_VOICE = 'en-GB-SoniaNeural';
-const DEFAULT_OPENROUTER_MODEL = 'hexgrad/kokoro-82m';
-const DEFAULT_OPENROUTER_VOICE = 'bf_emma';
+const routerCatalog = require('@laginae/note-reader-core/speech-catalog');
+const { model:DEFAULT_OPENROUTER_MODEL, voice:DEFAULT_OPENROUTER_VOICE } = routerCatalog.ROUTER_DEFAULT;
 const OPENROUTER_ENDPOINT = 'https://openrouter.ai/api/v1/audio/speech';
 const ONLINE_CHUNK_LIMITS = [200, 400, 800];
 const SPEECH_ENGINES = ['system', 'azure', 'openrouter', 'mimo', 'remote-cosyvoice', 'byok'];
-const routerCatalog = require('@laginae/note-reader-core/speech-catalog');
 const OPENROUTER_DEFAULT_VOICES = Object.freeze({
   ...Object.fromEntries(routerCatalog.PRESETS.map(p=>[p.id,p.voices[0]])),
   ...Object.fromEntries(ELEVENLABS_MODELS.map(([model, voice]) => [model, voice])),
@@ -130,6 +129,7 @@ const DEFAULT_SETTINGS = Object.freeze({
   rapidStart: false,
   resumeRewindSeconds: 0,
   naturalPauses: false,
+  volumeLeveling: false,
   onlinePrefetch: false,
   persistentAudioCache: false,
   backgroundAudio: false,
@@ -154,7 +154,7 @@ function normalizeSpeechEngine(value) {
 
 function normalizeSpeed(value) {
   const speed = Number(value);
-  return Number.isFinite(speed) ? Math.max(0.5, Math.min(2, speed)) : 1;
+  return Number.isFinite(speed) ? Math.max(0.5, Math.min(3, speed)) : 1;
 }
 
 function normalizeAzureRegion(value) {
@@ -244,6 +244,7 @@ function normalizeSettings(value) {
     rapidStart: source.rapidStart === true,
     resumeRewindSeconds: [1,2].includes(source.resumeRewindSeconds) ? source.resumeRewindSeconds : 0,
     naturalPauses: source.naturalPauses === true,
+    volumeLeveling: source.volumeLeveling === true,
     onlinePrefetch: source.onlinePrefetch === true,
     ...storedReadingPreferences(source),
     academicSkipNotice: source.academicSkipNotice !== false,
@@ -275,14 +276,7 @@ function buildAzureEndpoint(settings = {}) {
   return `https://${region}.${domain}/cognitiveservices/v1`;
 }
 
-function escapeXml(value) {
-  return String(value || '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&apos;');
-}
+const { escapeXml } = require('@laginae/note-reader-core/speech-safety');
 
 function buildAzureSsml(text, settings = {}) {
   const voice = normalizeAzureVoice(settings.azureVoice);

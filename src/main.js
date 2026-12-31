@@ -2,15 +2,17 @@
 const { PlaybackTimings, PreparationPool } = require('./preparation-pool');
 const { bindPracticeAudio, practiceSentences } = require('@laginae/note-reader-core/practice');
 const { beginPractice, practiceLabel, setUnit, missingSelection, showPractice, practiceScope, practiceClock, renderPracticeStrip } = require('./practice-ui');
-const { BackgroundAudioControls, mayPlayHidden } = require('./background-audio');
+const { BackgroundAudioControls, mayPlayHidden, mobileSleepTimer } = require('./background-audio');
+const { suggestPlaybackGain, applyPlaybackVolume, withPlaybackLevels } = require('./playback-level');
 const { audioCacheKey, deviceCacheFor, addDeviceCacheSettings, startDeviceCacheMaintenance, newAudioId } = require('./device-audio-cache');
 const { chunkDigest, restorePreparedChunks, audioCheckpoint, normalizeReadingPositions } = require('./cached-resume');
 const { ELEVENLABS_MODELS } = require('./openrouter-elevenlabs');
 const { getOpenRouterPricing } = require('./openrouter-pricing');
+const { openExternalUrl } = require('./external-url');
 const { disclosure, renderEngineChoice, renderPreview, addTechnicalHelp } = require('./engine-setup');
 const { applyTerms, fitSpeechParts, adjacentContext } = require('./speech-options');
 const { addSpeechContextSetting, addSpeechTermsSettings } = require('./speech-options-settings');
-const { registerReadingMenu, syncEditingToolbar, addReadingMenuSettings } = require('./reading-menu');
+const { registerReadingMenu, addReadingMenuSettings } = require('./reading-menu');
 const { registerOcr, addOcrSettings, openOcr, isImage } = require('./ocr-entry');
 const { loadInitialPreferences, savePreferences } = require('./preferences-storage');
 const { installMiniOutline } = require('./mini-outline-adapter');
@@ -38,7 +40,7 @@ const {
   splitOpeningAudioParts,
   sliceTextFromReadingPosition,
 } = require('@laginae/note-reader-core');
-const { sanitizeAcademicTextForSpeech } = require('./speech-text');
+const { sanitizeAcademicTextForSpeech, sanitizeExtractedTextForSpeech, textKind, editorSource } = require('./speech-text');
 const { createIncrementalSpeechChunker, splitTextForSpeechChunks } = require('./sentence-chunker');
 const {
   DEFAULT_SETTINGS,
@@ -55,6 +57,7 @@ const { preparePdfSpeech, preparePdfSelection, uniquePdfRange } = require('./pdf
 const { buildPdfOutline, sectionPages, outlineKey } = require('./pdf-outline');
 const { PdfOutlineModal } = require('./pdf-outline-ui');
 const { markdownOutline, htmlOutline, sectionText } = require('./document-outline');
+const { previewRoot, previewSelection, previewOffset } = require('./markdown-selection');
 const { locateMarkdownPreview } = require('./outline-navigation');
 const { ReadingHighlights } = require('./reading-highlights');
 const { pdfHighlightBlocks, mapSpeechBlocks } = require('./highlight-source');
@@ -394,34 +397,36 @@ class NoteReaderMobilePlugin extends Plugin {
     this.pauseRequested = false;
     this.resumeWaiters = [];
     this.backgroundControls = new BackgroundAudioControls(this);
+    this.sleepTimer = withPlaybackLevels(mobileSleepTimer(this));
     this.register(() => this.backgroundControls.dispose());
     this.lastSpeechConfiguration = this.speechConfigurationKey();
     installMiniOutline(this);
 
     this.registerView(VIEW_TYPE, (leaf) => new NoteReaderMobileView(leaf, this));
     this.addRibbonIcon('audio-lines', getUi(this.settings).toolbar, () => this.showToolbar());
-    this.addCommand({ id: 'open-reader', name: 'Show reading toolbar', callback: () => this.showToolbar() });
-    this.addCommand({ id: 'open-reader-panel', name: 'Expand reader panel', callback: () => this.runSafely(() => this.activateView()) });
-    this.addCommand({ id: 'close-reader', name: 'Stop and close reader', callback: () => this.runSafely(() => this.closeReader()) });
-    this.addCommand({ id: 'read-selection', name: 'Read selected text', callback: () => this.runSafely(() => this.readSelection()) });
-    this.addCommand({ id:'shadowing', name:this.settings.settingsLanguage === 'chinese' ? '跟读模式' : 'Shadowing',
+    const addCommand = require('./command-language').localizedCommands(this);
+    addCommand('显示朗读工具栏', { id: 'open-reader', name: 'Show reading toolbar', callback: () => this.showToolbar() });
+    addCommand('展开朗读面板', { id: 'open-reader-panel', name: 'Expand reader panel', callback: () => this.runSafely(() => this.activateView()) });
+    addCommand('停止并关闭朗读器', { id: 'close-reader', name: 'Stop and close reader', callback: () => this.runSafely(() => this.closeReader()) });
+    addCommand('朗读选中文字', { id: 'read-selection', name: 'Read selected text', callback: () => this.runSafely(() => this.readSelection()) });
+    addCommand('跟读模式', { id:'shadowing', name:'Shadowing',
       callback: () => this.openPractice() });
-    this.addCommand({ id:'replay-audio-part', name:this.settings.settingsLanguage === 'chinese' ? '重听当前小段' : 'Replay current audio part',
+    addCommand('重听当前小段', { id:'replay-audio-part', name:'Replay current audio part',
       checkCallback: checking => this.canReplay() && (checking || this.replayPart()) });
-    this.addCommand({ id: 'read-from-selection', name: 'Continue reading from selection', callback: () => this.runSafely(() => this.readFromSelection()) });
-    this.addCommand({ id: 'read-file', name: 'Read active note or PDF', callback: () => this.runSafely(() => this.readFile()) });
+    addCommand('从选区开始朗读', { id: 'read-from-selection', name: 'Continue reading from selection', callback: () => this.runSafely(() => this.readFromSelection()) });
+    addCommand('朗读当前笔记或 PDF', { id: 'read-file', name: 'Read active note or PDF', callback: () => this.runSafely(() => this.readFile()) });
     for (const selected of [false,true]) {
-      const zh=this.settings.settingsLanguage==='chinese';
-      this.addCommand({id:selected?'preview-pdf-selection-speech':'preview-pdf-page-speech',
-        name:selected?(zh?'预览 PDF 选区朗读文本':'Preview selected PDF text'):(zh?'预览 PDF 本页朗读文本':'Preview current PDF page'),
+      addCommand(selected ? '预览 PDF 选区朗读文本' : '预览 PDF 本页朗读文本', {
+        id:selected?'preview-pdf-selection-speech':'preview-pdf-page-speech',
+        name:selected?'Preview selected PDF text':'Preview current PDF page',
         callback:()=>this.openPdfPreview(selected)});
     }
-    this.addCommand({ id: 'pdf-outline', name: 'Open PDF outline', callback: () => this.openPdfOutline() });
-    this.addCommand({ id: 'export-audio', name: 'Export current reading range to WAV', callback: () => this.openAudioExport() });
-    this.addCommand({ id: 'read-pdf-footnotes', name: 'Read PDF footnotes only', callback: () => this.runSafely(() => this.readFootnotes()) });
-    this.addCommand({ id: 'resume-file', name: 'Resume active file', callback: () => this.runSafely(() => this.resumeFile()) });
-    this.addCommand({ id: 'toggle-pause', name: 'Pause or resume reading', callback: () => this.togglePause() });
-    this.addCommand({ id: 'copy-playback-timings', name: 'Copy playback waiting-time summary', callback: async () => {
+    addCommand('打开 PDF 大纲', { id: 'pdf-outline', name: 'Open PDF outline', callback: () => this.openPdfOutline() });
+    addCommand('将当前朗读范围导出为 WAV', { id: 'export-audio', name: 'Export current reading range to WAV', callback: () => this.openAudioExport() });
+    addCommand('只读 PDF 脚注', { id: 'read-pdf-footnotes', name: 'Read PDF footnotes only', callback: () => this.runSafely(() => this.readFootnotes()) });
+    addCommand('续读当前文件', { id: 'resume-file', name: 'Resume active file', callback: () => this.runSafely(() => this.resumeFile()) });
+    addCommand('暂停或继续朗读', { id: 'toggle-pause', name: 'Pause or resume reading', callback: () => this.togglePause() });
+    addCommand('复制播放等待时间统计', { id: 'copy-playback-timings', name: 'Copy playback waiting-time summary', callback: async () => {
       try {
         await navigator.clipboard.writeText(JSON.stringify(this.playbackTimings?.snapshot() || {}, null, 2));
         new Notice(this.settings.settingsLanguage === 'chinese' ? '已复制本地等待统计（不含正文或密钥）。' : 'Local timing summary copied (no text or keys).');
@@ -429,7 +434,7 @@ class NoteReaderMobilePlugin extends Plugin {
         new Notice(this.settings.settingsLanguage === 'chinese' ? '无法写入剪贴板，播放未受影响。' : 'Clipboard unavailable. Playback is unchanged.');
       }
     } });
-    this.addCommand({ id: 'stop-reading', name: 'Stop reading', callback: () => this.stopReading() });
+    addCommand('停止朗读', { id: 'stop-reading', name: 'Stop reading', callback: () => this.stopReading() });
     this.readerSettingsTab = new NoteReaderMobileSettingTab(this.app, this);
     this.addSettingTab(this.readerSettingsTab);
     for (const event of ['active-leaf-change', 'file-open', 'layout-change']) {
@@ -499,7 +504,6 @@ class NoteReaderMobilePlugin extends Plugin {
   }
 
   async saveSettings() {
-    if (this.deviceAudioCache && !this.settings.persistentAudioCache) await this.deviceAudioCache.clear().catch(() => {});
     this.settings = normalizeSettings(this.settings);
     const configuration = this.speechConfigurationKey();
     if (this.lastSpeechConfiguration && configuration !== this.lastSpeechConfiguration) this.stopReading({ quiet: true });
@@ -508,12 +512,11 @@ class NoteReaderMobilePlugin extends Plugin {
     await savePreferences(this, this.settings);
     this.readerSettingsTab?.refreshOverview?.();
     this.miniOutline?.sync();
-    await syncEditingToolbar(this);
   }
 
   speechConfigurationKey() {
     // Reading preferences shape the next prepared text, not the current voice session.
-    const { resumeRewindSeconds, naturalPauses, proseBrackets, readingProfile, academicMathMode, academicMathStyle, academicIntervalStyle, academicFunctionStyle, academicTableMode, academicTableRepeatHeaders, academicSkipNotice, ...other } = this.settings;
+    const { resumeRewindSeconds, naturalPauses, volumeLeveling, proseBrackets, readingProfile, academicMathMode, academicMathStyle, academicIntervalStyle, academicFunctionStyle, academicTableMode, academicTableRepeatHeaders, academicSkipNotice, ...other } = this.settings;
     const { miniOutlineMode, miniOutlineSide, miniOutlineHover, miniOutlineDepth, miniOutlineTransparent, miniOutlineDoubleClick, miniOutlineWidth, miniOutlineTitleLines, miniOutlineStartup, miniOutlinePlaybackDisplay, miniOutlineCollapsedStyle, floatingPauseButton, floatingButtonStyle, catSize, catMotion, catDrag, catSleep, floatingStopButton, floatingSeekButtons, floatingSpeedButtons, floatingRightClickVolume, floatingExtra1, floatingExtra2, floatingExtra3, practicePreset, ocrEnabled, readingHighlight, readingFollow, persistentAudioCache, backgroundAudio, readingContextMenu, readingFloatingToolbar, readingFloatingAction, speed, volume, settingsLanguage, readingPositions, rememberReadingPosition, chunkLimits, stripMarkdown, mathReadingLanguage, pdfSkipHeaders, pdfFootnoteMode, speechTerms, speechTermsEnabled, ...speech } = other;
     return JSON.stringify(speech);
   }
@@ -557,7 +560,7 @@ class NoteReaderMobilePlugin extends Plugin {
   }
 
   getSourceLeaf() {
-    const active = this.app.workspace.activeLeaf;
+    const active = require('./workspace-focus').workspaceFocus(this.app.workspace).leaf;
     if (active?.view?.file) return active;
     // Only fall back while our own panel is active, never from an unrelated tab.
     if (active?.view?.getViewType?.() === VIEW_TYPE && this.sourceLeaf?.view?.containerEl?.isConnected) return this.sourceLeaf;
@@ -567,10 +570,15 @@ class NoteReaderMobilePlugin extends Plugin {
   captureSelection() {
     const leaf = this.getSourceLeaf();
     const view = leaf?.view;
-    if (!view?.file || this.app.workspace.activeLeaf !== leaf) return;
+    if (!view?.file) return;
+    const preview = textKind(view.file) === 'markdown' && view.getMode?.() === 'preview';
+    if (!preview && require('./workspace-focus').workspaceFocus(this.app.workspace).leaf !== leaf) return;
     const editorText = view.getMode?.() === 'preview' ? '' : String(view.editor?.getSelection?.() || '').trim();
     let context;
-    if (isHtmlFile(view.file)) {
+    if (preview) {
+      context = previewSelection(view);
+      if (context?.invalid || !this.selectionSnapshot?.rendered) this.selectionSnapshot = null;
+    } else if (isHtmlFile(view.file)) {
       const htmlDocument = htmlReaderDocument(view);
       const captured = captureHtmlSelection(htmlDocument);
       if (captured) context = { ...captured, htmlDocument };
@@ -591,6 +599,15 @@ class NoteReaderMobilePlugin extends Plugin {
     this.captureSelection();
     const saved = this.selectionSnapshot;
     const leaf = this.getSourceLeaf();
+    const view = leaf?.view;
+    if (saved && view?.file && textKind(view.file) === 'markdown') {
+      const preview = view.getMode?.() === 'preview';
+      if (preview !== !!saved.rendered || (preview && (saved.from || saved.view !== view
+        || saved.file !== view.file || saved.root !== previewRoot(view) || saved.root?.isConnected === false))) {
+        this.selectionSnapshot = null;
+        return null;
+      }
+    }
     return saved && saved.leaf === leaf && saved.filePath === leaf?.view?.file?.path
       && saved.mtime === leaf.view.file.stat?.mtime
       && (!isHtmlFile(leaf.view.file) || saved.htmlDocument === htmlReaderDocument(leaf.view)) ? saved : null;
@@ -662,6 +679,10 @@ class NoteReaderMobilePlugin extends Plugin {
       this.updateToolbar();
     });
     const sessionInfo = header.createDiv({ cls: 'note-reader-mobile-session' });
+    const sleep = createButton(sessionInfo, { icon: 'moon', iconOnly: true,
+      label: this.settings.settingsLanguage === 'chinese' ? '睡眠定时' : 'Sleep timer',
+      onClick: () => this.sleepTimer?.open(sleep, this.settings.settingsLanguage === 'chinese') });
+    sleep.addClass('cozy-sleep');
     const follow = createButton(sessionInfo, { icon:'move-vertical', iconOnly:true, label:ui.toolbar,
       onClick: () => this.runSafely(() => this.toggleReadingFollow()) });
     const status = sessionInfo.createDiv({ cls: 'note-reader-mobile-dock-status' });
@@ -696,7 +717,7 @@ class NoteReaderMobilePlugin extends Plugin {
     const speed = controls.createEl('select'); speed.setAttr('aria-label', ui.speed);
     addSpeedOptions(speed);
     speed.addEventListener('change', () => this.runSafely(() => this.setPlaybackSpeed(Number(speed.value))));
-    this.dock = { root, host, header, outline, highlight, language: this.settings.settingsLanguage, scope, play, stop, previous, next, seek, speed, status, sessionInfo, follow, time, timeline, outcome, isScrubbing: () => scrubbing };
+    this.dock = { root, host, header, outline, highlight, language: this.settings.settingsLanguage, scope, play, stop, previous, next, seek, speed, status, sessionInfo, sleep, follow, time, timeline, outcome, isScrubbing: () => scrubbing };
     this.updateToolbar();
   }
 
@@ -836,12 +857,15 @@ class NoteReaderMobilePlugin extends Plugin {
       : active ? ui.progress(Math.max(0, this.queue.currentIndex + 1), this.queue.items.length) : '';
     const practice = this.practiceStatus();
     const pending = !this.pauseRequested && ['extracting','synthesizing'].includes(phase) && this.statusDetail;
-    const message = [practice || pending || state, practice && this.pauseRequested ? state : practice && pending || detail].filter(Boolean).join('\n');
+    const zhSleep = this.settings.settingsLanguage === 'chinese';
+    this.sleepTimer?.paint(refs.sleep, zhSleep);
+    const message = [this.sleepTimer?.status(zhSleep), practice || pending || state, practice && this.pauseRequested ? state : practice && pending || detail].filter(Boolean).join('\n');
     if (refs.status.textContent !== message) refs.status.textContent = message;
     refs.status.setAttr('title', this.statusDetail || refs.status.textContent);
   }
 
   renderViews() {
+    this.sleepTimer?.sync();
     this.backgroundControls?.update();
     if (typeof document !== 'undefined' && document.hidden) return;
     this.miniOutline?.update();
@@ -941,6 +965,8 @@ class NoteReaderMobilePlugin extends Plugin {
     const actions = containerEl.createEl('details', { cls: 'cozy-mobile-actions' });
     actions.createEl('summary', { text: this.settings.settingsLanguage === 'chinese' ? '朗读、目录与导出' : 'Reading, outline and export' });
     const commands = actions.createDiv({ cls: 'note-reader-mobile-command-grid' });
+    const sleep = createButton(commands, { icon: 'moon', label: this.settings.settingsLanguage === 'chinese' ? '睡眠定时' : 'Sleep timer',
+      onClick: () => this.sleepTimer?.open(sleep, this.settings.settingsLanguage === 'chinese') });
     const practice = createButton(commands, { icon:'repeat', label:this.settings.settingsLanguage === 'chinese' ? '跟读模式' : 'Shadowing',
       onClick: () => this.openPractice() });
     const replay = createButton(commands, { icon:'repeat-1', label:this.settings.settingsLanguage === 'chinese' ? '重听当前小段' : 'Replay current audio part',
@@ -961,7 +987,7 @@ class NoteReaderMobilePlugin extends Plugin {
     const exportAudio = createButton(commands, { icon: 'download', label: ui.exportAudio, onClick: () => this.openAudioExport() });
     const text = containerEl.createEl('p', { cls: 'note-reader-mobile-current-text' });
     const refs = { language: this.settings.settingsLanguage, ui, phaseEl, sourceEl, navigation, transport, follow, previous, next, progress, back, forward, pause, stop, seek, time, audioSection, showRate, speedButtons, systemNote, volumeLabel, volumeIcon, volume, actions, outline, footnotes, exportAudio, text, isScrubbing: () => scrubbing };
-    Object.assign(refs,{ previews, overall, totalSeek, totalTime, dragging, replay, practice, practiceRoot:containerEl });
+    Object.assign(refs,{ previews, overall, totalSeek, totalTime, dragging, replay, sleep, practice, practiceRoot:containerEl });
     this.playerViews.set(containerEl, refs);
     this.updatePlayer(refs);
   }
@@ -977,7 +1003,9 @@ class NoteReaderMobilePlugin extends Plugin {
     renderPracticeStrip(refs.practiceRoot,this,this.practice,setIcon);
     refs.practice.disabled = !!this.previewOwner || this.phaseOverride === 'extracting';
     refs.practice.setAttr('aria-pressed',String(!!practice));
-    refs.phaseEl.textContent = [practice, this.pauseRequested ? (this.playbackBlocked ? ui.audioBlocked : ui.paused)
+    const zhSleep = this.settings.settingsLanguage === 'chinese';
+    this.sleepTimer?.paint(refs.sleep, zhSleep);
+    refs.phaseEl.textContent = [this.sleepTimer?.status(zhSleep), practice, this.pauseRequested ? (this.playbackBlocked ? ui.audioBlocked : ui.paused)
       : this.statusDetail || ui[phase] || ui.idle].filter(Boolean).join(' · ');
     refs.phaseEl.className = `note-reader-mobile-phase is-${phase}`;
     refs.sourceEl.textContent = this.sourceLabel;
@@ -1031,7 +1059,7 @@ class NoteReaderMobilePlugin extends Plugin {
 
   async setPlaybackSpeed(value, options = {}) {
     const number = Number(value);
-    this.settings.speed = Number.isFinite(number) ? Math.max(0.5, Math.min(2, number)) : 1;
+    this.settings.speed = Number.isFinite(number) ? Math.max(0.5, Math.min(3, number)) : 1;
     if (this.activeAudio) this.activeAudio.playbackRate = this.settings.speed;
     this.renderViews();
     if (options.announce) this.showPlaybackRateNotice(this.settings.speed);
@@ -1106,7 +1134,7 @@ class NoteReaderMobilePlugin extends Plugin {
   }
 
   showPlaybackRateNotice(value) {
-    const speed = Number.isFinite(Number(value)) ? Math.max(0.5, Math.min(2, Number(value))) : 1;
+    const speed = Number.isFinite(Number(value)) ? Math.max(0.5, Math.min(3, Number(value))) : 1;
     this.showPlaybackControlNotice(this.settings.settingsLanguage === 'chinese' ? `播放倍速：${speed}x` : `Playback speed: ${speed}x`);
   }
 
@@ -1130,7 +1158,7 @@ class NoteReaderMobilePlugin extends Plugin {
   applyVolume(value) {
     const number = Number(value);
     this.settings.volume = Number.isFinite(number) ? Math.max(0, Math.min(1, number)) : 1;
-    if (this.activeAudio) this.activeAudio.volume = this.settings.volume;
+    if (this.activeAudio) applyPlaybackVolume(this.activeAudio, this.settings.volume, this.sleepTimer);
     this.renderViews();
   }
 
@@ -1157,7 +1185,7 @@ class NoteReaderMobilePlugin extends Plugin {
 
   getMarkdownView() {
     const source = this.getSourceLeaf()?.view;
-    if (source?.editor) return source;
+    if (source?.editor || source?.getMode?.() === 'preview') return source;
     return this.app.workspace.getActiveViewOfType
       ? this.app.workspace.getActiveViewOfType(MarkdownView)
       : null;
@@ -1175,6 +1203,7 @@ class NoteReaderMobilePlugin extends Plugin {
 
   getMarkdownTextFromSelection() {
     const view = this.getMarkdownView();
+    if (view?.getMode?.() === 'preview') return '';
     const saved = this.getSelectionSnapshot();
     if (saved?.from && view?.editor) {
       const lastLine = Math.max(0, view.editor.lineCount() - 1);
@@ -1192,6 +1221,29 @@ class NoteReaderMobilePlugin extends Plugin {
     return '';
   }
 
+  async readPreviewSelection(file, text, selectionOnly) {
+    const snapshot = this.getSelectionSnapshot();
+    if (!snapshot?.rendered || snapshot.file !== file || snapshot.text !== text) {
+      new Notice(getUi(this.settings).noSelection);
+      return;
+    }
+    const owner = this.sessionId;
+    const raw = await this.app.vault?.cachedRead?.(file);
+    if (owner !== this.sessionId || this.getActiveFile() !== file || this.getSourceLeaf() !== snapshot.leaf
+      || snapshot.view.getMode?.() !== 'preview') return;
+    const current = this.getSelectionSnapshot();
+    const from = previewOffset(raw, text, !this.settings.stripMarkdown);
+    if (from < 0 || !current || current.view !== snapshot.view || current.root !== snapshot.root
+      || current.text !== text || current.mtime !== snapshot.mtime || current.filePath !== snapshot.filePath) {
+      new Notice(this.settings.settingsLanguage === 'chinese' ? '无法唯一定位，请在编辑视图重新选择。' : 'Select the starting point again in editing view.');
+      return;
+    }
+    return this.startTextSession(selectionOnly ? text : raw.slice(from), {
+      file, kind: 'markdown', selectionOnly, sourceLabel: getUi(this.settings).sourceSelection,
+      sourceText: raw, sourceOffset: from,
+    });
+  }
+
   async readSelection() {
     const ui = getUi(this.settings);
     const text = this.getSelectedText();
@@ -1200,6 +1252,7 @@ class NoteReaderMobilePlugin extends Plugin {
       return;
     }
     const file = this.getActiveFile();
+    if (!file) { new Notice(ui.noFile); return; }
     if (String(file?.extension).toLowerCase() === 'pdf' && this.settings.stripMarkdown) {
       const selected = this.getSelectionSnapshot();
       const pageNumber = selected?.pageNumber || 1;
@@ -1218,18 +1271,21 @@ class NoteReaderMobilePlugin extends Plugin {
         if (prepared === null) throw new Error(this.settings.settingsLanguage === 'chinese'
           ? '无法准确定位 PDF 选区，请重新选择文字。' : 'Could not locate the PDF selection reliably. Select the text again.');
         this.startTextSession(prepared, { file, kind: 'pdf', pageNumber, sourceLabel: ui.sourceSelection, selectionOnly:true,
-          highlightBlocks: pdfHighlightBlocks(pages, value => this.prepareText(value)) });
+          highlightBlocks: pdfHighlightBlocks(pages, value => this.prepareText(value, 'pdf')) });
       } catch (error) { if (operationId === this.sessionId) this.fail(error); }
       return;
     }
     const snapshot = this.getSelectionSnapshot(), view = this.getMarkdownView();
+    if (snapshot?.text && snapshot.text !== text) { new Notice(ui.noSelection); return; }
+    const kind = textKind(file);
+    if (kind === 'markdown' && view?.getMode?.() === 'preview') return this.readPreviewSelection(file, text, true);
     this.startTextSession(text, {
       file,
-      kind: file && String(file.extension).toLowerCase() === 'pdf' ? 'pdf' : 'markdown',
-      pageNumber: this.getSelectionSnapshot()?.pageNumber || 1,
+      kind,
+      pageNumber: snapshot?.pageNumber || 1,
       selectionOnly:true,
       sourceLabel: ui.sourceSelection,
-      sourceOffset: snapshot?.from && view?.editor?.posToOffset?.(snapshot.from),
+      ...(kind === 'markdown' ? editorSource(file, view, snapshot) : {}),
     });
   }
 
@@ -1244,7 +1300,7 @@ class NoteReaderMobilePlugin extends Plugin {
     if (isHtmlFile(file)) {
       const selected = this.getSelectionSnapshot();
       if (selected?.htmlFrom) {
-        this.startTextSession(selected.htmlFrom, { file, kind: 'markdown', sourceLabel: ui.sourceSelection });
+        this.startTextSession(selected.htmlFrom, { file, kind: 'html', sourceLabel: ui.sourceSelection });
       } else await this.readHtml(file, selectedText, ui.sourceSelection);
       return;
     }
@@ -1258,14 +1314,25 @@ class NoteReaderMobilePlugin extends Plugin {
       return;
     }
 
+    if (textKind(file) === 'markdown' && this.getMarkdownView()?.getMode?.() === 'preview') {
+      return this.readPreviewSelection(file, selectedText, false);
+    }
     let text = this.getMarkdownTextFromSelection();
     if (!text) {
-      const fullText = await this.app.vault.cachedRead(file);
-      text = sliceTextFromReadingPosition(fullText, { anchor: selectedText }).text;
+      const raw = await this.app.vault.cachedRead(file);
+      if (this.getActiveFile() !== file) return;
+      const sourceText = textKind(file) === 'markdown'
+        ? require('@laginae/note-reader-core/markdown-syntax').maskMarkdownNonSpeech(raw, { preserveCode: !this.settings.stripMarkdown }) : raw;
+      const from = sourceText.indexOf(selectedText);
+      if (from < 0 || sourceText.indexOf(selectedText, from + 1) >= 0) {
+        new Notice(this.settings.settingsLanguage === 'chinese' ? '无法唯一定位，请在编辑视图重新选择。' : 'Select the starting point again in editing view.');
+        return;
+      }
+      return this.startTextSession(raw.slice(from), { file, kind: textKind(file), sourceLabel: ui.sourceSelection, sourceText: raw, sourceOffset: from });
     }
     const snapshot = this.getSelectionSnapshot(), view = this.getMarkdownView();
-    this.startTextSession(text, { file, kind: 'markdown', sourceLabel: ui.sourceSelection,
-      sourceOffset: snapshot?.from && view?.editor?.posToOffset?.(snapshot.from) });
+    this.startTextSession(text, { file, kind: textKind(file), sourceLabel: ui.sourceSelection,
+      ...editorSource(file, view, snapshot) });
   }
 
   async readFile() {
@@ -1286,7 +1353,7 @@ class NoteReaderMobilePlugin extends Plugin {
       return;
     }
     const text = await this.app.vault.cachedRead(file);
-    this.startTextSession(text, { file, kind: 'markdown', sourceLabel: ui.sourceFile, sourceText: text, sourceOffset: 0 });
+    this.startTextSession(text, { file, kind: textKind(file), sourceLabel: ui.sourceFile, sourceText: text, sourceOffset: 0 });
   }
 
   async resumeFile() {
@@ -1307,13 +1374,15 @@ class NoteReaderMobilePlugin extends Plugin {
       return;
     }
     const text = await this.app.vault.cachedRead(file);
-    await this.startResumeChunks(splitTextForSpeechChunks(this.prepareText(text), this.getChunkLimits()),
+    const visible = textKind(file) === 'markdown'
+      ? require('@laginae/note-reader-core/markdown-syntax').maskMarkdownNonSpeech(text, { preserveCode: !this.settings.stripMarkdown }) : text;
+    await this.startResumeChunks(splitTextForSpeechChunks(this.prepareText(visible, textKind(file)), this.getChunkLimits()),
       { file, kind: 'markdown', sourceLabel: ui.sourceResume, sourceText: text }, position);
   }
 
-  prepareText(text) {
+  prepareText(text, kind = 'markdown') {
     return this.settings.stripMarkdown
-      ? sanitizeAcademicTextForSpeech(text, academicOptions(this.settings))
+      ? (kind === 'markdown' ? sanitizeAcademicTextForSpeech : sanitizeExtractedTextForSpeech)(text, this.settings)
       : String(text || '').replace(/\r\n?/g, '\n').trim();
   }
 
@@ -1368,8 +1437,9 @@ class NoteReaderMobilePlugin extends Plugin {
     if (this.htmlSelectionBinding?.doc === doc) return;
     this.clearHtmlSelectionListener();
     if (doc) {
-      const listener = () => { if (this.app.workspace.activeLeaf === leaf) this.captureSelection(); };
-      const pointer = () => { if (this.app.workspace.activeLeaf === leaf) this.selectionSnapshot = null; };
+      const isActive = () => require('./workspace-focus').workspaceFocus(this.app.workspace).leaf === leaf;
+      const listener = () => { if (isActive()) this.captureSelection(); };
+      const pointer = () => { if (isActive()) this.selectionSnapshot = null; };
       doc.addEventListener('selectionchange', listener);
       doc.addEventListener('pointerdown', pointer);
       this.htmlSelectionBinding = { doc, listener, pointer };
@@ -1389,9 +1459,9 @@ class NoteReaderMobilePlugin extends Plugin {
       if (!sliced.matched) throw new Error('Could not find the selected/saved HTML position. Select it again in HTML Reader. / 无法定位所选或保存位置，请在 HTML Reader 中重新选择。');
       text = sliced.text;
     }
-    if (resumePosition) return this.startResumeChunks(splitTextForSpeechChunks(this.prepareText(text), this.getChunkLimits()),
-      { file, kind: 'markdown', sourceLabel }, resumePosition);
-    this.startTextSession(text, { file, kind: 'markdown', sourceLabel });
+    if (resumePosition) return this.startResumeChunks(splitTextForSpeechChunks(this.prepareText(text, 'html'), this.getChunkLimits()),
+      { file, kind: 'html', sourceLabel }, resumePosition);
+    this.startTextSession(text, { file, kind: 'html', sourceLabel });
   }
 
   async toggleMiniOutline() {
@@ -1447,14 +1517,14 @@ class NoteReaderMobilePlugin extends Plugin {
   readPdfSection(file, key, data, index, remaining, startOptions = {}) {
     if (!this.isOutlineCurrent(file, key) || this.getActiveFile() !== file) throw new Error('PDF or settings changed.');
     if (data.kind) {
-      return this.startTextSession(sectionText(data, index, remaining), { ...startOptions, file, kind: 'markdown', sourceLabel: data.entries[index].title,
+      return this.startTextSession(sectionText(data, index, remaining), { ...startOptions, file, kind: textKind(file), sourceLabel: data.entries[index].title,
         ...(data.kind === 'markdown' ? { sourceText: data.text, sourceOffset: data.entries[index].offset } : {}) });
     }
     const pages = sectionPages(data, index, remaining);
     const chunks = this.buildPdfChunks(pages, {});
     if (!chunks.length) throw new Error('No readable text in the section.');
     return this.startPreparedChunks(chunks, { ...startOptions, file, kind: 'pdf', sourceLabel: data.entries[index].title,
-      highlightRanges: mapSpeechBlocks(pdfHighlightBlocks(pages, value => this.prepareText(value)), chunks) });
+      highlightRanges: mapSpeechBlocks(pdfHighlightBlocks(pages, value => this.prepareText(value, 'pdf')), chunks) });
   }
 
   async locateOutlineEntry(file, key, data, index, isCancelled = () => false) {
@@ -1533,7 +1603,7 @@ class NoteReaderMobilePlugin extends Plugin {
         const parts = splitFootnotesInRange(text, page.layout?.lines.filter((line) => line.footnote) || []);
         text = mode === 'footnotes' ? parts.notes : parts.body;
       }
-      const clean = this.prepareText(this.settings.stripMarkdown ? preparePdfSpeech(text, page) : text);
+      const clean = this.prepareText(this.settings.stripMarkdown ? preparePdfSpeech(text, page) : text, 'pdf');
       chunks.push(...chunker.push(clean, { pageNumber: page.pageNumber }));
     });
     if (!context.chunker || context.last) chunks.push(...chunker.finish());
@@ -1551,6 +1621,9 @@ class NoteReaderMobilePlugin extends Plugin {
     try {
       const pages = await extractPdfPages(this.app, file, {
         onBatch: feed && ((batch,last)=>feed.consume(batch,last)),
+        beforePage: feed && (async () => {
+          while (feed.current() && feed.started && !feed.drain && this.pauseRequested) await feed.changed();
+        }),
         loadPdfJs,
         startPageNumber: context.startPageNumber,
         skipHeaders: this.settings.pdfSkipHeaders,
@@ -1572,10 +1645,10 @@ class NoteReaderMobilePlugin extends Plugin {
         file,
         kind: 'pdf',
         sourceLabel: context.sourceLabel,
-        highlightRanges: mapSpeechBlocks(pdfHighlightBlocks(pages, value => this.prepareText(value)), chunks),
+        highlightRanges: mapSpeechBlocks(pdfHighlightBlocks(pages, value => this.prepareText(value, 'pdf')), chunks),
       };
       if (context.resumePosition) await this.startResumeChunks(chunks,
-        { ...startContext, highlightBlocks: pdfHighlightBlocks(pages, value => this.prepareText(value)) }, context.resumePosition);
+        { ...startContext, highlightBlocks: pdfHighlightBlocks(pages, value => this.prepareText(value, 'pdf')) }, context.resumePosition);
       else this.startPreparedChunks(chunks, startContext);
     } catch (error) {
       if (!stale()) this.fail(error);
@@ -1600,7 +1673,15 @@ class NoteReaderMobilePlugin extends Plugin {
   }
 
   startTextSession(text, context) {
-    const clean = this.prepareText(text);
+    const kind = textKind(context.file, context.kind);
+    const markdown = kind === 'markdown' && /^(md|markdown)$/i.test(context.file?.extension || '');
+    if (markdown && typeof context.sourceText !== 'string') {
+      throw new Error('Cannot verify the source. Select the text again. / 无法确认原文，请重新选择文字。');
+    }
+    const masked = markdown ? require('@laginae/note-reader-core/markdown-syntax').maskMarkdownRange(
+      text, context.sourceText, context.sourceOffset, { preserveCode: !this.settings.stripMarkdown }) : text;
+    const clean = this.prepareText(masked, kind);
+    if (markdown && !clean) throw new Error('No visible text to read. / 没有可朗读的可见文字。');
     const chunks = splitTextForSpeechChunks(
       clean,
       this.getChunkLimits()
@@ -1638,7 +1719,7 @@ class NoteReaderMobilePlugin extends Plugin {
           chunkIndex: index,
           fileMtime: Number(context.file && context.file.stat && context.file.stat.mtime) || 0,
           filePath: String(context.file && context.file.path || ''),
-          kind: context.kind || 'markdown',
+          kind: context.kind === 'text' ? 'markdown' : context.kind || 'markdown',
           pageNumber: Number(detailed.metadata && detailed.metadata.pageNumber) || Number(context.pageNumber) || 1,
         },
       };
@@ -1654,7 +1735,7 @@ class NoteReaderMobilePlugin extends Plugin {
     this.queue = createPlaybackQueueState(items);
     try {
       this.readingHighlights ||= new ReadingHighlights(this);
-      this.readingHighlights.begin(context.highlightRaw, chunks, context, value => this.prepareText(value));
+      this.readingHighlights.begin(context.highlightRaw, chunks, context, value => this.prepareText(value, textKind(context.file, context.kind)));
     } catch { this.readingHighlights?.dispose(); }
     this.resetPreparation(true);
     this.pdfFeed = context.pdfFeed || null;
@@ -1723,6 +1804,7 @@ class NoteReaderMobilePlugin extends Plugin {
         return;
       }
       if (this.practice) this.practice.unit=null;
+      if (this.sleepTimer?.check()) return;
       this.queue = reducePlaybackQueueState(this.queue, { type: 'play' });
       this.statusDetail = '';
       this.renderViews();
@@ -1733,6 +1815,7 @@ class NoteReaderMobilePlugin extends Plugin {
         if (outcome !== 'ended' || sessionId !== this.sessionId || runId !== this.runId) {
           return;
         }
+        if (this.sleepTimer?.check(true)) return;
         await this.rememberPosition(item);
         if (sessionId !== this.sessionId || runId !== this.runId) return;
         while (this.pdfFeed && this.queue.currentIndex >= this.queue.items.length-1) {
@@ -1831,6 +1914,7 @@ class NoteReaderMobilePlugin extends Plugin {
       await gap; await this.waitUntilResumed(sessionId,runId);
       if (sessionId !== this.sessionId || runId !== this.runId) return 'cancelled';
     }
+    if (this.sleepTimer?.check()) return 'cancelled';
     const utterance = new SpeechSynthesisUtterance(part.text);
     let lastBoundary = -Infinity;
     utterance.onboundary = event => {
@@ -1839,6 +1923,7 @@ class NoteReaderMobilePlugin extends Plugin {
       const session = this.sessionTimeline();
       if (!session || !session.segmentOnly) return;
       session.systemProgress = (offset + text.length * event.charIndex / part.text.length) / length;
+      if (this.sleepTimer?.check()) return;
       if (Date.now() - lastBoundary < 250) return;
       lastBoundary = Date.now();
       this.renderViews();
@@ -1900,6 +1985,8 @@ class NoteReaderMobilePlugin extends Plugin {
   }
 
   resetPreparation(completeExtraction = false) {
+    this.sleepTimer?.cancel();
+    this.backgroundControls?.dispose();
     this.pdfFeed?.close();
     this.practice?.interrupt();
     this.practice = null;
@@ -1946,12 +2033,16 @@ class NoteReaderMobilePlugin extends Plugin {
     const s = this.sessionTimeline();
     if (s) s.audioParts[index] = parts.map(p=>p.source);
     if (settings.naturalPauses && !this.previewOwner) paceParts(parts,s?.rhythm?.[index],cap);
-    const plan = parts.map((part, partIndex) => ({ text: part.text, slice:part.sliceNumber, key: `${this.sessionId}:${index}:${partIndex}`,
+    const plan = parts.map((part, partIndex) => ({ text: part.text, source: part.source, slice:part.sliceNumber, key: `${this.sessionId}:${index}:${partIndex}`,
       gap:part.gap, bridge,
       context: adjacentContext(parts.map(entry => entry.source), partIndex,
         this.queue.items[index - 1]?.text || '', this.queue.items[index + 1]?.text || '') }));
     this.onlinePlans.set(index, plan);
     return plan;
+  }
+
+  onlineCacheKey(part, settings) {
+    return audioCacheKey(part.text, { ...settings, speed: 1 }, part.context, part.source);
   }
 
   prepareOnlineAudio(part, sessionId, background = false) {
@@ -1962,15 +2053,21 @@ class NoteReaderMobilePlugin extends Plugin {
       return Promise.reject(new Error(missingSelection(this.settings.settingsLanguage === 'chinese')));
     }
     if (!background) pool.select(part.key);
-    const snapshot = this.sessionSpeechSettings || this.settings;
-    const currentSettings = () => ({ ...this.settings, speechTerms: snapshot.speechTerms,
-      speechTermsEnabled: snapshot.speechTermsEnabled,
-      openRouterContext: snapshot.openRouterContext === true && this.settings.openRouterContext === true });
+    const currentSettings = () => this.cacheSpeechSettings();
     return pool.get(part.key, async () => {
       const settings = currentSettings();
       const context = { ...part.context, isCurrent: () => sessionId === this.sessionId,
         receiving:()=>{ if (this.pendingAudioWait?.key===part.key && this.sessionId===sessionId) this.pendingAudioWait.receiving=true; } };
       const generate = async () => {
+        // A failed prefetch or evicted practice part must not buy another
+        // synthesis on the next pass. Memory and device hits remain reusable.
+        const practice = this.practice;
+        if (practice?.sentences || practice?.mode === 'selection') {
+          const sent = practice.sentParts ||= new Set();
+          if (practice.cacheOnly || sent.has(part.key)) throw new Error(this.settings.settingsLanguage === 'chinese'
+            ? '跟读音频不可用，已停止，未重复合成。' : 'Practice audio unavailable. Stopped without resynthesizing.');
+          sent.add(part.key);
+        }
         const started = this.playbackTimings.now();
         const result = await synthesizeOnlineChunk(part.text, settings, this.app, undefined, currentSettings, context);
         if (sessionId === this.sessionId) recordPreparation(this.preparationCosts ||= [], this.playbackTimings.now() - started, part.text.length);
@@ -1978,12 +2075,10 @@ class NoteReaderMobilePlugin extends Plugin {
       };
       if (!settings.persistentAudioCache) return generate();
       const signature = onlineConfiguration(settings);
-      const prefix = settings.speechEngine === 'remote-cosyvoice' ? 'remote' : settings.speechEngine === 'openrouter' ? 'openRouter' : settings.speechEngine;
-      const allowed = settings.speechEngine === 'byok' ? hasByokConsent(settings.byokProfile) : settings[prefix + 'Consent'] === true;
-      if (!allowed) throw new Error('Online speech permission is required.');
+      if (!this.cacheSpeechAllowed(settings)) throw new Error('Online speech permission is required.');
       const cache = deviceCacheFor(this), token = cache.token();
       let key;
-      try { key = await audioCacheKey(part.text, {...settings,speed:1}, part.context); } catch {}
+      try { key = await this.onlineCacheKey(part, settings); } catch {}
       const cached = await cache.get(key);
       if (sessionId !== this.sessionId || signature !== onlineConfiguration(currentSettings())) throw new Error('Speech configuration changed.');
       if (cached) { this.playbackTimings.count('deviceCacheHit'); return cached; }
@@ -2023,7 +2118,7 @@ class NoteReaderMobilePlugin extends Plugin {
       const part = plan[checkpoint.partIndex], settings = this.cacheSpeechSettings();
       const signature = onlineConfiguration(settings);
       if (this.cacheSpeechAllowed(settings)) {
-        try { resumed = await cache.get(await audioCacheKey(part.text, { ...settings, speed: 1 }, part.context)); } catch {}
+        try { resumed = await cache.get(await this.onlineCacheKey(part, settings)); } catch {}
         if (!this.cacheSpeechAllowed(this.cacheSpeechSettings()) || signature !== onlineConfiguration(this.cacheSpeechSettings())
           || generation !== cache.token() || resumed?.audioId !== checkpoint.audioId) resumed = null;
       }
@@ -2039,19 +2134,22 @@ class NoteReaderMobilePlugin extends Plugin {
         if (this.practice?.mode === 'loop' || this.practice?.cacheOnly
           || !this.settings.onlinePrefetch || this.pauseRequested || sessionId !== this.sessionId || runId !== this.runId
           || (typeof document !== 'undefined' && document.hidden && !mayPlayHidden(this.settings))) return;
+        if (plan[partIndex + 1] ? this.sleepTimer?.beyond(index, partIndex + 1) : this.sleepTimer?.beyond(index + 1)) return;
         const next = plan[partIndex + 1] || (this.queue.items[index + 1] && this.onlinePlan(index + 1)[0]);
         if (next) this.prepareOnlineAudio(next, sessionId, true).catch(() => {});
       };
       this.playingPartIndex = partIndex;
+      if (this.sleepTimer?.check()) return 'cancelled';
       setUnit(this.practice,this.listening?.audioParts?.[index]?.[partIndex] || part.text,part.slice);
       const exact = resumed && partIndex === checkpoint.partIndex
         ? { data: resumed, time: checkpoint.audioTime, generation, signature: onlineConfiguration(this.cacheSpeechSettings()) } : null;
-      const outcome = await this.playOnlineChunk(part.text, sessionId, runId, part.context, part.key, prefetch, exact);
+      const outcome = await this.playOnlineChunk(part.text, sessionId, runId, part.context, part.key, prefetch, exact, part.source);
       if (outcome === 'resume-fallback') {
         resumed = null;
         return this.playOnlineParts(text, sessionId, runId);
       }
       if (outcome !== 'ended' || sessionId !== this.sessionId || runId !== this.runId) return 'cancelled';
+      if (this.sleepTimer?.check(true)) return 'cancelled';
       if (part.gap) this.gapUntil = Date.now() + part.gap;
     }
     return 'ended';
@@ -2082,14 +2180,14 @@ class NoteReaderMobilePlugin extends Plugin {
     }
   }
 
-  async playOnlineChunk(text, sessionId, runId, context = {}, key = `${sessionId}:direct:${text}`, prefetch = () => {}, exact = null) {
+  async playOnlineChunk(text, sessionId, runId, context = {}, key = `${sessionId}:direct:${text}`, prefetch = () => {}, exact = null, source = text) {
     this.playbackTimings ||= new PlaybackTimings();
     await this.waitUntilResumed(sessionId, runId);
     if (sessionId !== this.sessionId || runId !== this.runId) return 'cancelled';
     this.statusDetail = getUi(this.settings).synthesizing;
     this.phaseOverride = 'synthesizing';
     this.renderViews();
-    const preparation = exact ? Promise.resolve(exact.data) : this.prepareOnlineAudio({ text, key, context }, sessionId);
+    const preparation = exact ? Promise.resolve(exact.data) : this.prepareOnlineAudio({ text, source, key, context }, sessionId);
     const waitStarted = this.playbackTimings.now();
     prefetch();
     const audioData = await this.waitForPreparedAudio(preparation,key,sessionId,runId);
@@ -2110,6 +2208,9 @@ class NoteReaderMobilePlugin extends Plugin {
       try { digest = await chunkDigest(item.text); } catch {}
     }
     if (sessionId !== this.sessionId || runId !== this.runId) return 'cancelled';
+    const gain = this.settings.volumeLeveling === true && !this.previewOwner
+      ? await suggestPlaybackGain(audioData.arrayBuffer) : 1;
+    if (sessionId !== this.sessionId || runId !== this.runId) return 'cancelled';
     const blob = new Blob([audioData.arrayBuffer], { type: audioData.mimeType });
     const url = URL.createObjectURL(blob);
     const audio = new Audio(url);
@@ -2129,8 +2230,16 @@ class NoteReaderMobilePlugin extends Plugin {
       this.playbackTimings.playing(loadingStarted);
     };
     audio.playbackRate = this.settings.speed;
-    audio.volume = this.settings.volume ?? 1;
+    const volume = this.settings.volume ?? 1;
+    const volumeApplied = applyPlaybackVolume(audio, volume, this.sleepTimer, gain);
+    if (volumeApplied === false && !this.deviceVolumeNotified && (volume !== 1 || this.settings.volumeLeveling === true)) {
+      this.deviceVolumeNotified = true;
+      new Notice(this.settings.settingsLanguage === 'chinese'
+        ? '请用设备按键调节音量。音量均衡和定时渐弱不可用，定时仍会按时停止。'
+        : 'Use device volume controls. Leveling and timer fade-out are unavailable. The timer still stops playback.');
+    }
     audio.ontimeupdate = () => {
+      if (this.activeAudio === audio && this.sleepTimer?.check()) return;
       this.renderViews();
       if (this.activeAudio === audio && Date.now() - (audio.noteReaderSavedAt || 0) >= 5000) {
         audio.noteReaderSavedAt = Date.now();
@@ -2179,10 +2288,18 @@ class NoteReaderMobilePlugin extends Plugin {
         if (measuredPlaying && sessionId === this.sessionId && runId === this.runId) this.playbackTimings.ended();
         settle('ended');
       };
-      audio.onerror = () => settle('', new Error('The synthesized audio could not be played on this device.'));
+      const playbackFailed = (invalid) => {
+        if (settled) return;
+        if (invalid && sessionId === this.sessionId && runId === this.runId && this.activeAudio === audio) {
+          this.preparationPool?.discardReady(key, preparation);
+          void this.deviceAudioCache?.discardAudio?.(audioData);
+        }
+        settle('', new Error('The synthesized audio could not be played on this device.'));
+      };
+      audio.onerror = () => playbackFailed(!audio.error || [3, 4].includes(audio.error.code));
       const play = () => this.requestAudioPlayback(audio, (error) => {
         if (!settled && !this.pauseForBlockedAudio(error, audio)) {
-          settle('', new Error('The synthesized audio could not be played on this device.'));
+          playbackFailed(error?.name === 'NotSupportedError' || error?.name === 'EncodingError');
         }
       });
       if (this.practice) audio.practiceAudio = bindPracticeAudio(this.practice, audio, {
@@ -2214,6 +2331,7 @@ class NoteReaderMobilePlugin extends Plugin {
         }
         requested = true;
         audio.noteReaderPendingMetadata = false;
+        if (this.sleepTimer?.check()) return;
         if (!this.pauseRequested) play();
       };
       audio.onloadedmetadata = ready;
@@ -2269,7 +2387,7 @@ class NoteReaderMobilePlugin extends Plugin {
     if (this.settings.rememberReadingPosition && this.activeAudio) void this.rememberPosition(getCurrentPlaybackItem(this.queue)).catch(() => {});
     const settle = this.activePlaybackSettle;
     this.activePlaybackSettle = null;
-    if (typeof window !== 'undefined' && window.speechSynthesis) {
+    if (this.activeUtterance && typeof window !== 'undefined' && window.speechSynthesis) {
       window.speechSynthesis.cancel();
     }
     this.activeUtterance = null;
@@ -2312,7 +2430,7 @@ class NoteReaderMobilePlugin extends Plugin {
       markPaused(this.activeAudio);
       this.activeAudio.pause();
     }
-    if (typeof window !== 'undefined' && window.speechSynthesis) {
+    if (this.activeUtterance && typeof window !== 'undefined' && window.speechSynthesis) {
       window.speechSynthesis.pause();
     }
     this.renderViews();
@@ -2322,6 +2440,7 @@ class NoteReaderMobilePlugin extends Plugin {
     if (!this.pauseRequested) {
       return;
     }
+    if (this.sleepTimer?.check()) return;
     if (typeof document !== 'undefined' && document.hidden && !mayPlayHidden(this.settings)) return;
     this.pauseRequested = false;
     this.queue = reducePlaybackQueueState(this.queue, { type: 'resume' });
@@ -2341,7 +2460,7 @@ class NoteReaderMobilePlugin extends Plugin {
       });
     }
     this.statusDetail = '';
-    if (typeof window !== 'undefined' && window.speechSynthesis) {
+    if (this.activeUtterance && typeof window !== 'undefined' && window.speechSynthesis) {
       window.speechSynthesis.resume();
     }
     this.releaseResumeWaiters();
@@ -2448,7 +2567,7 @@ class NoteReaderMobilePlugin extends Plugin {
       ...(this.settings.persistentAudioCache && this.activeAudio?.noteReaderItem === item
         && audioCheckpoint(this.activeAudio) ? { cachedAudio: audioCheckpoint(this.activeAudio) } : {}),
     });
-    await this.saveSettings();
+    await savePreferences(this, { ...this.settings });
   }
 }
 
@@ -2514,7 +2633,7 @@ class NoteReaderMobileSettingTab extends PluginSettingTab {
     const ui = getUi(this.plugin.settings);
     containerEl.addClass('note-reader-mobile-settings');
     const heading = containerEl.createDiv({ cls: 'cozy-mobile-settings-header' });
-    heading.createEl('h2', { text: ui.title });
+    heading.createEl('strong', { text: ui.title });
     const languageIndex = this.plugin.settings.settingsLanguage === 'chinese' ? 2 : 1;
     const language = heading.createEl('select');
     language.setAttr('aria-label',ui.settingsLanguage);
@@ -2523,8 +2642,11 @@ class NoteReaderMobileSettingTab extends PluginSettingTab {
     language.addEventListener('change', () => this.plugin.runSafely(async () => {
       this.plugin.settings.settingsLanguage = language.value;
       await this.plugin.saveSettings();
+      this.plugin.refreshCommandNames?.();
+      this.previewMessage = '';
       this.display();
       this.plugin.renderViews();
+      containerEl.querySelector?.('.cozy-mobile-settings-header select')?.focus?.();
     }));
 
     const tabs = containerEl.createDiv({ cls: 'note-reader-mobile-settings-tabs' });
@@ -2668,9 +2790,7 @@ class NoteReaderMobileSettingTab extends PluginSettingTab {
       new Setting(containerEl).setName(price.name).setDesc(price.description)
         .addButton(button => button.setButtonText(price.button).onClick(() => {
           const url = getOpenRouterPricing(this.plugin.settings.openRouterModel, this.plugin.settings.settingsLanguage).url;
-          const opened = typeof window !== 'undefined' && typeof window.open === 'function'
-            && window.open(url, '_blank', 'noopener,noreferrer');
-          if (!opened) new Notice(url, 8000);
+          if (!openExternalUrl(url)) new Notice(url, 8000);
         }));
       new Setting(containerEl)
         .setName(ui.voice)
@@ -2761,7 +2881,7 @@ class NoteReaderMobileSettingTab extends PluginSettingTab {
       }));
     addReadingMenuSettings(containerEl, this.plugin, Setting);
     addMiniOutlineSettings(this.plugin, containerEl, Setting);
-    containerEl.createEl('h3', { cls: 'cozy-reader-settings-heading', text: languageIndex === 2 ? '播放' : 'Playback' });
+    require('./settings-heading').settingsHeading(containerEl, Setting, languageIndex === 2 ? '播放' : 'Playback');
     new Setting(containerEl).setName(languageIndex === 2 ? '高亮朗读段落' : 'Highlight reading passage')
       .setDesc(languageIndex === 2 ? '在原文中标记当前朗读段落，不强制滚动。无法可靠定位或原文已变化时不显示；不会修改文件。' : 'Mark the current passage in the source without forcing scroll. Hidden when the source changes or cannot be located reliably; files are not modified.')
       .addToggle(toggle => toggle.setValue(this.plugin.settings.readingHighlight !== false).onChange(async value => {
@@ -2771,7 +2891,7 @@ class NoteReaderMobileSettingTab extends PluginSettingTab {
     new Setting(containerEl)
       .setName(ui.speed)
       .addSlider((slider) => slider
-        .setLimits(0.5, 2, 0.05)
+        .setLimits(0.5, 3, 0.05)
         .setValue(this.plugin.settings.speed)
         .setDynamicTooltip()
         .onChange(async (value) => {
@@ -2891,13 +3011,14 @@ class NoteReaderMobileSettingTab extends PluginSettingTab {
         this.plugin.settings.academicTableRepeatHeaders = value;
         await saveAcademic();
       }));
-    new Setting(containerEl).setName(label('Formula wording', '公式用词'))
+    const wording = disclosure(containerEl, label('Formula details', '公式读法细节'));
+    new Setting(wording).setName(label('Formula wording', '公式用词'))
       .addDropdown((dropdown) => dropdown.addOption('concise', 'sub / bar').addOption('verbose', label('Expanded wording', '完整术语'))
         .setValue(options.academicMathStyle).onChange(async (value) => {
           this.plugin.settings.academicMathStyle = value;
           await saveAcademic();
         }));
-    new Setting(containerEl).setName(label('Interval speech (concise style)', '区间读法（简洁模式）'))
+    new Setting(wording).setName(label('Interval speech (concise style)', '区间读法（简洁模式）'))
       .setDesc(label('Natural comparisons preserve endpoint inclusion. Bounds only omits inclusion.', '自然读法用比较词保留端点条件；只读起止值会省略端点是否包含的信息。'))
       .addDropdown(dropdown => dropdown.addOption('natural', label('Natural comparisons', '自然读法（保留端点条件）'))
         .addOption('precise', label('Explicit endpoints', '明确端点条件'))
@@ -2906,7 +3027,7 @@ class NoteReaderMobileSettingTab extends PluginSettingTab {
           this.plugin.settings.academicIntervalStyle = academicOptions({ academicIntervalStyle: value }).academicIntervalStyle;
           await saveAcademic();
         }));
-    new Setting(containerEl).setName(label('Simple function speech', '简单函数读法'))
+    new Setting(wording).setName(label('Simple function speech', '简单函数读法'))
       .setDesc(label('Follow formula language: Chinese uses f x, English uses f of x. Prose and explicit wording are unchanged.', '随公式朗读语言：中文读 f x，英文读 f of x。不改变正文或完整读法。'))
       .addDropdown(dropdown => dropdown.addOption('auto', label('Follow formula language', '随公式朗读语言'))
         .addOption('of', label('Keep of: f of x', '保留 of：f of x'))
@@ -2935,25 +3056,23 @@ class NoteReaderMobileSettingTab extends PluginSettingTab {
     const label = (en, zh) => this.plugin.settings.settingsLanguage === 'chinese' ? zh : en;
     new Setting(containerEl).setName(ui.privacy).setDesc(ui.privacyDesc);
     addDeviceCacheSettings(containerEl, this.plugin, Setting, Notice);
-    new Setting(containerEl).setName(label('Clear session audio', '清除本次音频缓存'))
+    const maintenance = disclosure(containerEl, label('Clear caches and history', '清理缓存与记录'));
+    new Setting(maintenance).setName(label('Clear session audio', '清除本次音频缓存'))
       .setDesc(label('Stop playback and release cached audio. Documents, exports, credentials and saved positions are kept.', '停止播放并释放音频缓存；保留文档、导出、凭据与续读记录。'))
       .addButton(button => button.setButtonText(label('Clear audio', '清除音频')).onClick(() => this.plugin.stopReading({ quiet: true })));
-    new Setting(containerEl).setName(label('Clear outline cache', '清除大纲缓存'))
+    new Setting(maintenance).setName(label('Clear outline cache', '清除大纲缓存'))
       .setDesc(label('Release the in-memory outline and close its panel. Playback, saved positions and exported files are kept.', '释放内存中的大纲并关闭大纲面板；不影响播放、续读记录或导出文件。'))
       .addButton((button) => button.setButtonText(label('Clear cache', '清除缓存')).onClick(() => {
         this.plugin.clearOutlineCache(); new Notice(label('Outline cache cleared.', '已清除大纲缓存。'));
       }));
-    new Setting(containerEl).setName(label('Clear saved reading positions', '清除续读记录'))
+    new Setting(maintenance).setName(label('Clear saved reading positions', '清除续读记录'))
       .setDesc(label('Remove saved positions after confirmation; do not delete audio exports or documents.', '确认后移除保存的阅读位置，不删除导出音频或文档。'))
       .addButton((button) => button.setButtonText(label('Clear positions…', '清除记录…')).onClick(() => this.plugin.confirmClearReadingPositions()));
     new Setting(containerEl)
       .setName(ui.feedback)
       .setDesc(ui.feedbackDesc)
       .addButton((button) => button.setButtonText(ui.openIssues).onClick(() => {
-        const opened = typeof window !== 'undefined'
-          && typeof window.open === 'function'
-          && window.open(GITHUB_ISSUES_URL, '_blank', 'noopener,noreferrer');
-        if (!opened) {
+        if (!openExternalUrl(GITHUB_ISSUES_URL)) {
           new Notice(GITHUB_ISSUES_URL, 8000);
         }
       }));
@@ -3047,9 +3166,9 @@ class NoteReaderMobileSettingTab extends PluginSettingTab {
   }
 }
 
-module.exports = {
-  default: NoteReaderMobilePlugin,
-  __test: {
+module.exports = { default: NoteReaderMobilePlugin };
+COZY_TEST: {
+  module.exports.__test = {
     GITHUB_ISSUES_URL,
     UI,
     VIEW_TYPE,
@@ -3057,5 +3176,5 @@ module.exports = {
     getWindowSelectionContext,
     isTextInputTarget,
     NoteReaderMobileSettingTab,
-  },
-};
+  };
+}

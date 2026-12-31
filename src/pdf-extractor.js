@@ -3,9 +3,9 @@
 const { extractPdfTextLayout } = require('@laginae/note-reader-core');
 const { edgeCandidates, recurringEdges, filterPageHeaders } = require('./pdf-headers');
 const { outlineLayout, resolvePdfBookmarks } = require('./pdf-outline');
-const { markFootnotes } = require('./pdf-footnotes');
+const { markFootnotes, needsFootnoteRules } = require('./pdf-footnotes');
 const { pdfMathChanges, pdfFontNames } = require('./pdf-speech/pdf-math');
-const { separateAbstract, needsGraphics, paperChanges } = require('./pdf-paper');
+const { separateAbstract, needsGraphics, paperChanges, pdfDrawingEvidence, pdfPageBounds } = require('./pdf-paper');
 
 const PDF_MAX_BYTES = 200 * 1024 * 1024;
 const PDF_MAX_PAGES = 2000;
@@ -86,21 +86,25 @@ async function extractPdfDocument(app, file, options = {}) {
           return height ? { ...line, highlightRect: [line.xMin, line.y - height * .2, line.xMax, line.y + height] } : line;
         });
         const items = content?.items || [];
-        let bars, paper;
+        let bars, paper, rules;
         const needBars = options.mathSettings && options.mathSettings.academicMathMode !== 'skip'
           && options.mathSettings.mathReadingLanguage !== 'skip' && items.some(i => /[\u{1d400}-\u{1d7ff}]/u.test(i.str));
-        if (readMarks && options.mathSettings && pdfjsLib.OPS && page.getOperatorList && (needBars || needsGraphics(layout))) {
+        const needPaper = options.mathSettings && needsGraphics(layout);
+        if (readMarks && pdfPageBounds(viewport) && pdfjsLib.OPS && page.getOperatorList
+          && (needBars || needPaper || needsFootnoteRules(layout,viewport,pageNumber))) {
           try {
             const list = await page.getOperatorList();
-            if (needBars) bars = require('./pdf-speech/pdf-math-bars').pdfBarOffsets(items,list,pdfjsLib.OPS);
-            paper = paperChanges(layout,items,list,pdfjsLib.OPS,options.mathSettings);
+            const evidence = pdfDrawingEvidence(list,pdfjsLib.OPS);
+            rules = evidence.rules;
+            if (needBars) bars = require('./pdf-speech/pdf-math-bars').pdfBarOffsets(items,list,pdfjsLib.OPS,evidence);
+            if (needPaper) paper = paperChanges(layout,items,list,pdfjsLib.OPS,options.mathSettings,evidence);
           }
           catch { /* Drawing information is optional; the text layer is sufficient for formula filtering. */ }
         }
         const mathChanges = options.mathSettings ? pdfMathChanges(layout, items,
           options.mathSettings, pdfFontNames(page, items), encodingContext, bars) : [];
         if (options.includeOutline) layout = outlineLayout(layout, content?.items, content?.styles, viewport);
-        layout = markFootnotes(layout, content?.items, viewport, pageNumber);
+        if (readMarks) layout = markFootnotes(layout, items, viewport, pageNumber, rules);
         if (paper?.size) {
           const marks = new Map([...paper].map(([line,mark])=>[line.y+':'+line.xMin,mark]));
           paper = new Map(layout.lines.flatMap(line => {
@@ -132,6 +136,7 @@ async function extractPdfDocument(app, file, options = {}) {
     };
     if (streaming) samples.forEach(observe);
     for (let pageNumber = startPageNumber; pageNumber <= endPageNumber; pageNumber += 1) {
+      if (streaming && options.beforePage) await options.beforePage();
       if (typeof options.isCancelled === 'function' && options.isCancelled()) {
         return { pages: [], bookmarks: [] };
       }
@@ -150,7 +155,9 @@ async function extractPdfDocument(app, file, options = {}) {
         readable ||= !!page.text.trim();
         observe(page);
         const last = pageNumber === endPageNumber;
-        if (pages.length === 3 || last) {
+        // A cover plus two odd/even pairs establish both running headers.
+        const initial = options.skipHeaders !== false && pageNumber-startPageNumber < 5;
+        if (pages.length >= (initial ? 5 : 3) || last) {
           const batch = pages.splice(0);
           await options.onBatch(options.skipHeaders === false ? batch : batch.map(p=>filterPageHeaders(p,repeatedEdges)),last);
           // Keep long parsing bursts interruptible without a timer per batch.

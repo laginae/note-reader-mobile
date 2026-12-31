@@ -40,6 +40,23 @@ test('non-editor PDF and preview do not offer misleading source positions', () =
   const f=fixture(); f.view.file.extension='pdf'; f.open(); assert.equal(f.items.length,0);
   const g=fixture(); g.view.getMode=()=> 'preview'; g.open(); assert.equal(g.items.length,0);
 });
+test('preview toolbar delegates to verified selection actions and ignores stale editor menus', () => {
+  const f = fixture(), actions = [];
+  f.open();
+  f.view.getMode = () => 'preview';
+  f.editor.getValue = () => assert.fail('hidden editor');
+  f.items[0].click();
+  f.items[1].click();
+  f.plugin.getSourceLeaf = () => ({ view: f.view });
+  f.plugin.runSafely = fn => fn();
+  f.plugin.readSelection = () => actions.push('selection');
+  f.plugin.readFromSelection = () => actions.push('from');
+  f.plugin.command.editorCallback(f.editor, f.view);
+  f.plugin.settings.readingFloatingAction = 'from-selection';
+  f.plugin.command.editorCallback(f.editor, f.view);
+  assert.deepEqual(actions, ['selection', 'from']);
+  assert.equal(f.calls.length, 0);
+});
 test('menu can be disabled independently; toolbar supports selection or reading to end', () => {
   const f=fixture(); f.plugin.settings.readingContextMenu=false; f.open(); assert.equal(f.items.length,0);
   f.plugin.command.editorCallback(f.editor,f.view); assert.equal(f.calls[0].text,'next');
@@ -62,4 +79,20 @@ test('optional toolbar integration is idempotent, updates labels, and removes on
   assert.equal(toolbar.settings.menuCommands[1].name,'从选中位置开始朗读');
   plugin.settings.readingFloatingToolbar=false; await syncEditingToolbar(plugin);
   assert.deepEqual(toolbar.settings.menuCommands,original);
+});
+
+test('a custom shortcut and unrelated toolbars survive updates and save failures',async()=>{
+  const p=fixture().plugin;p.manifest={id:'reader'};
+  const custom={id:'reader:read-toolbar-selection',name:'My shortcut',icon:'mic'};
+  const toolbar={settings:{menuCommands:[],topCommands:[custom],followingCommands:[custom]},
+    async saveSettings(){throw Error('temporary error');}};
+  p.app.plugins={plugins:{'editing-toolbar':toolbar}};
+  const original=toolbar.settings.menuCommands;
+  p.settings.readingFloatingToolbar=true;
+  await assert.rejects(syncEditingToolbar(p), /Editing Toolbar/);
+  assert.equal(toolbar.settings.menuCommands,original);
+  p.settings.readingFloatingToolbar=false;
+  await syncEditingToolbar(p);
+  assert.deepEqual(toolbar.settings.topCommands,[custom]);
+  assert.deepEqual(toolbar.settings.followingCommands,[custom]);
 });

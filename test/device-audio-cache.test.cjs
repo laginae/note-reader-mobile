@@ -1,15 +1,56 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const { mp3, wave } = require('./audio-fixtures.cjs');
 const { DeviceAudioCache, audioCacheKey, evictionKeys, TTL_MS, MAX_BYTES, MAX_ITEM_BYTES } = require('../src/device-audio-cache');
 
 function fixture() {
   const rows = new Map(); let enabled = true;
   const store = { get: async key => rows.get(key), put: async (key, value) => rows.set(key, value),
-    clear: async () => rows.clear(), prune: async () => {}, close: async () => {} };
+    delete: async key => rows.delete(key), clear: async () => rows.clear(), prune: async () => {}, close: async () => {} };
   return { rows, store, cache: new DeviceAudioCache(store, () => enabled), disable: () => { enabled = false; } };
 }
-const audio = () => ({ arrayBuffer: new ArrayBuffer(100), mimeType: 'audio/mpeg' });
+const audio = () => ({ arrayBuffer: mp3().buffer, mimeType: 'audio/mpeg' });
+test('only complete WAV and MP3 payloads of the declared type enter or leave the cache', async () => {
+  const { cache, rows } = fixture();
+  for (const [mimeType, bytes] of [['audio/mpeg', mp3()], ['audio/wav', wave()]]) {
+    const good = { arrayBuffer: bytes.buffer, mimeType };
+    await cache.put('good', good, cache.token());
+    assert.deepEqual((await cache.get('good')).arrayBuffer, good.arrayBuffer);
+    for (const damaged of [
+      { ...good, arrayBuffer: good.arrayBuffer.slice(0, -1) },
+      { ...good, arrayBuffer: new ArrayBuffer(bytes.length) },
+      { ...good, mimeType: mimeType === 'audio/mpeg' ? 'audio/wav' : 'audio/mpeg' },
+      { ...good, mimeType: 'text/html' },
+      { ...good, arrayBuffer: new ArrayBuffer(MAX_ITEM_BYTES + 1) },
+    ]) {
+      await cache.put('bad', damaged, cache.token());
+      assert.equal(rows.has('bad'), false);
+      rows.set('bad', damaged);
+      assert.equal(await cache.get('bad'), null);
+      assert.equal(rows.has('bad'), false);
+    }
+  }
+});
+test('a corrupt read or late media error cannot remove a queued replacement or a new generation', async () => {
+  const { cache, rows } = fixture();
+  const first = { ...audio(), audioId: 'a'.repeat(32) }, next = { ...audio(), audioId: 'b'.repeat(32) };
+  rows.set('key', { ...first, arrayBuffer: new ArrayBuffer(7) });
+  const read = cache.get('key');
+  await cache.put('key', first, cache.token());
+  assert.equal(await read, null);
+  const cached = await cache.get('key');
+  await cache.put('key', next, cache.token());
+  await cache.discardAudio(cached);
+  assert.equal(rows.get('key').audioId, next.audioId);
+  const beforeClear = await cache.get('key');
+  await cache.clear();
+  await cache.put('key', next, cache.token());
+  await cache.discardAudio(beforeClear);
+  assert.ok(rows.has('key'));
+  await cache.discardAudio(next);
+  assert.equal(rows.size, 0);
+});
 test('device audio keys vary with text, voice, model, dictionary and context, not playback speed', async () => {
   const settings = { speechEngine: 'openrouter-tts', openRouterModel: 'test/model', openRouterVoice: 'voice', speed: 1 };
   const key = await audioCacheKey('A public example.', settings);

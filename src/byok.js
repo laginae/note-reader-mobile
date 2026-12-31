@@ -1,4 +1,5 @@
 'use strict';
+const { isLocalAddress, unsafeVoiceId } = require('@laginae/note-reader-core/speech-safety');
 const { REALTIME_ENDPOINT, REALTIME_MODEL, realtimeConfigurationError } = require('./openai-speech-policy');
 
 const BYOK_PROVIDERS = Object.freeze({
@@ -29,6 +30,7 @@ function validateByokEndpoint(profile) {
   if (profile.provider === 'openai-realtime' && url.href !== REALTIME_ENDPOINT) throw new Error('BYOK: use the fixed official OpenAI Realtime endpoint. / 请使用固定的 OpenAI Realtime 官方接口。');
   if (profile.provider === 'elevenlabs' && url.href !== BYOK_PROVIDERS.elevenlabs.endpoint) throw new Error('BYOK: use the official ElevenLabs preset endpoint.');
   if (profile.provider === 'minimax' && !['https://api.minimax.io/v1/t2a_v2', 'https://api.minimaxi.com/v1/t2a_v2'].includes(url.href)) throw new Error('BYOK: use the MiniMax international or China preset endpoint.');
+  if (isLocalAddress(url.hostname)) throw new Error('Use a public HTTPS host, not a local or private address. / 请使用公网 HTTPS 地址，不能使用本机或内网地址。');
   return url.href;
 }
 
@@ -50,6 +52,7 @@ function getByokConfigurationError(profile, requireConsent = true) {
   try { validateByokEndpoint(profile); } catch (error) { return error.message; }
   const realtimeError = realtimeConfigurationError(profile);
   if (realtimeError) return realtimeError;
+  if (profile.provider === 'elevenlabs' && unsafeVoiceId(profile.voice)) return 'BYOK: invalid ElevenLabs voice ID. / ElevenLabs 音色 ID 无效。';
   if (!profile.model || !profile.voice || /[\r\n]/.test(profile.model + profile.voice)) return 'BYOK: enter a model and voice ID. / 请填写模型和音色 ID。';
   if (!profile.secretName) return 'BYOK: select an Obsidian secret. / 请选择 Obsidian 秘密。';
   if (requireConsent && !hasByokConsent(profile)) return 'BYOK: confirm processing and billing risks for this configuration. / 请确认此配置的数据处理及费用风险。';

@@ -293,6 +293,38 @@ test('ElevenLabs advanced options hide for unsupported models without discarding
   assert.equal(row.input.inputEl.attrs['aria-invalid'], 'true');
 });
 
+test('external pricing and feedback links do not mistake noopener null for a failure', t => {
+  const original = global.window, count = controlNotices.length;
+  t.after(() => {
+    if (original === undefined) delete global.window; else global.window = original;
+    controlNotices.length = count;
+  });
+  const plugin = fixture({ speechEngine: 'openrouter', settingsLanguage: 'english' });
+  const price = getOpenRouterPricing(plugin.settings.openRouterModel, 'english');
+  for (const [page, name, url] of [
+    ['engine', price.name, price.url],
+    ['privacy', loaded.__test.UI.english.feedback, loaded.__test.GITHUB_ISSUES_URL],
+  ]) {
+    const tab = new loaded.__test.NoteReaderMobileSettingTab(plugin.app, plugin);
+    tab.activeTab = page;
+    tab.display();
+    const button = tab.containerEl.rows.find(row => row.name === name).input;
+    const calls = [];
+    global.window = { open: (...args) => { calls.push(args); return null; } };
+    const before = controlNotices.length;
+    button.click();
+    assert.deepEqual(calls, [[url, '_blank', 'noopener,noreferrer']]);
+    assert.equal(controlNotices.length, before);
+    for (const open of [undefined, () => false, () => { throw Error('Refused'); }]) {
+      global.window.open = open;
+      const previous = controlNotices.length;
+      button.click();
+      assert.equal(controlNotices.length, previous + 1);
+      assert.equal(controlNotices.at(-1).message, url);
+    }
+  }
+});
+
 test('OpenRouter settings show model-specific bilingual price references only for that engine', async () => {
   for (const language of ['english', 'chinese']) {
     const plugin = fixture({speechEngine:'openrouter', settingsLanguage:language, openRouterModel:'elevenlabs/eleven-v4'});
@@ -465,6 +497,56 @@ test('panel has return and close controls; returning preserves playback and focu
   assert.ok(plugin.dock);
 });
 
+test('hidden comments and properties stay private across excerpt, section and raw modes', () => {
+  const raw = '---\nhidden: SENTINEL\n---\nStart.\n%% SENTINEL %%\nEnd.';
+  for (const stripMarkdown of [true, false]) {
+    const p=fixture({stripMarkdown}), file=sourceFixture(p).view.file;
+    let spoken='';
+    p.startPreparedChunks=parts=>{spoken=parts.join(' ');};
+    const read=(text,sourceOffset)=>p.startTextSession(text,{file,sourceText:raw,sourceOffset,kind:'markdown'});
+    read(raw,0); assert.doesNotMatch(spoken,/SENTINEL/); assert.match(spoken,/Start/);
+    const start=raw.lastIndexOf('SENTINEL');
+    assert.throws(()=>read('SENTINEL',start),/visible text/);
+    read(raw.slice(start),start); assert.equal(spoken,'End.');
+  }
+});
+
+test('missing selection snapshot cannot expose a hidden editor excerpt while the panel has focus', async () => {
+  for (const stripMarkdown of [true,false]) {
+    const p=fixture({stripMarkdown}),source=sourceFixture(p);
+    p.sourceLeaf=source;
+    p.app.workspace.activeLeaf={view:{getViewType:()=>loaded.__test.VIEW_TYPE}};
+    const raw='---\nfield: EXAMPLE\n---\nVisible\n%%\nEXAMPLE\n%%\nVisible';
+    let selected='EXAMPLE',offset=raw.indexOf(selected),queued=[];
+    source.view.editor={getValue:()=>raw,getSelection:()=>selected,getCursor:()=>({line:1,ch:7}),posToOffset:()=>offset};
+    p.startPreparedChunks=chunks=>queued.push(...chunks);
+    await assert.rejects(p.readSelection(),/visible text/);
+    offset=raw.lastIndexOf(selected);
+    await assert.rejects(p.readSelection(),/visible text/);
+    selected='Visible';offset=raw.lastIndexOf(selected);
+    await p.readSelection();
+    delete source.view.editor.getValue;
+    await assert.rejects(p.readSelection(),/verify/);
+    assert.deepEqual(queued,['Visible']);
+  }
+});
+
+test('HTML, OCR, plain text and PDF keep literal delimiters while Markdown still masks comments', async () => {
+  const p=fixture(), text='Progress 100%% done. Next <!-- example. Still here.';
+  const file=sourceFixture(p,'html').view.file;
+  let value;
+  p.startPreparedChunks=parts=>{value=parts.map(part=>part.text ?? part).join(' ');};
+  p.app.vault.cachedRead=async()=>'<p>'+text.replace('<','&lt;')+'</p>';
+  await p.readHtml(file, '', 'HTML');
+  assert.match(value,/Still here/);
+  for (const kind of ['ocr','text']) {
+    p.startTextSession(text, {kind});assert.match(value,/Still here/);
+  }
+  const pdf=p.buildPdfChunks([{text,pageNumber:1},{text:'Final page.',pageNumber:2}],{});
+  assert.match(pdf.map(c=>c.text).join(' '),/Still here[.][\s\S]*Final page/);
+  assert.equal(p.prepareText(text),'Progress 100');
+});
+
 test('Markdown selection survives panel focus and collapsed editor selection with exact cursor position', async () => {
   const plugin = fixture();
   const source = sourceFixture(plugin);
@@ -532,6 +614,67 @@ test('preview mode uses visible selection instead of a stale editor selection', 
   global.window = { getSelection: () => ({ anchorNode: span, focusNode: span, toString: () => 'Visible selected text' }) };
   try { assert.equal(plugin.getSelectedText(), 'Visible selected text'); }
   finally { global.window = originalWindow; }
+});
+
+test('both preview actions ignore editor snapshots and locate the visible occurrence only', async () => {
+  for (const stripMarkdown of [true, false]) {
+    const p = fixture({ stripMarkdown }), source = sourceFixture(p), { view } = source;
+    view.editor = { getSelection: () => 'Old', getCursor: () => ({ line: 0, ch: 0 }) };
+    p.captureSelection();
+    view.getMode = () => 'preview';
+    view.editor = { getSelection: () => assert.fail('hidden editor'), getCursor: () => assert.fail('hidden cursor') };
+    const span = view.contentEl.createSpan(), starts = [];
+    let selection = null;
+    view.contentEl.ownerDocument = { getSelection: () => selection };
+    const raw = 'Old \u{1F600}\r\n%% Visible %%\r\nVisible here.\r\n<!-- OMIT -->\r\nEnd.';
+    p.app.vault.cachedRead = async () => raw;
+    p.startPreparedChunks = (chunks, context) => starts.push({ text: chunks.join(' '), context });
+    assert.equal(p.getSelectedText(), '');
+    await p.readSelection();
+    await p.readFromSelection();
+    assert.equal(starts.length, 0);
+    selection = { anchorNode: span, focusNode: span, toString: () => 'Visible' };
+    p.captureSelection();
+    p.app.workspace.activeLeaf = { view: { getViewType: () => loaded.__test.VIEW_TYPE } };
+    selection = null;
+    await p.readSelection();
+    await p.readFromSelection();
+    assert.equal(starts[0].text, 'Visible');
+    assert.equal(starts[0].context.selectionOnly, true);
+    assert.match(starts[1].text, /^Visible here\.[\s\S]*End\.$/);
+    assert.doesNotMatch(starts[1].text, /Old|OMIT/);
+    for (const { context } of starts) {
+      assert.equal(context.sourceText, raw);
+      assert.equal(context.sourceOffset, raw.lastIndexOf('Visible'));
+    }
+  }
+});
+
+test('preview refuses hidden, ambiguous, foreign or changed selections in either mode', async () => {
+  for (const action of ['readSelection', 'readFromSelection']) {
+    const p = fixture(), { view } = sourceFixture(p);
+    view.getMode = () => 'preview';
+    const span = view.contentEl.createSpan();
+    let selected = 'Target', focusNode = span;
+    view.contentEl.ownerDocument = { getSelection: () => ({ anchorNode: span, focusNode, toString: () => selected }) };
+    p.startTextSession = () => assert.fail('unverified preview');
+    for (const raw of ['Target Target', '---\nkey: Target\n---\nAfter', '%% Target %%', '<!-- Target -->', 'Missing', undefined]) {
+      p.app.vault.cachedRead = async () => raw;
+      await p[action]();
+    }
+    p.app.vault.cachedRead = async () => 'Target';
+    focusNode = new Element();
+    await p[action]();
+    focusNode = span;
+    span.nodeType = 1;
+    span.hidden = true;
+    await p[action]();
+    span.hidden = false;
+    p.app.vault.cachedRead = async () => { view.file.stat.mtime++; return 'Target'; };
+    await p[action]();
+    p.app.vault.cachedRead = async () => { selected = 'Next'; return 'Target Next'; };
+    await p[action]();
+  }
 });
 
 test('toolbar follows file tabs without duplicating and system speech disables seeking', () => {
@@ -624,6 +767,37 @@ test('late synthesized audio is discarded after consent revocation', async () =>
   resolve({ arrayBuffer: new ArrayBuffer(8), mimeType: 'audio/mpeg' });
   assert.equal(await pending, 'cancelled');
   assert.equal(plugin.activeAudio, undefined);
+});
+
+test('device-managed audio is silent at default volume and warns once when volume or leveling needs it', async t => {
+  const originalAudio = global.Audio, originalDocument = global.document, count = controlNotices.length;
+  t.after(() => {
+    global.Audio = originalAudio;
+    global.document = originalDocument;
+    controlNotices.length = count;
+  });
+  global.document = { createElement: () => new global.Audio() };
+  global.Audio = class {
+    get volume() { return 1; }
+    set volume(value) {}
+    play() { queueMicrotask(() => this.onended()); return Promise.resolve(); }
+    pause() {}
+    removeAttribute() {}
+    load() {}
+  };
+  for (const change of [{ volume: 0 }, { volumeLeveling: true }]) {
+    const plugin = fixture({ speechEngine: 'mimo', settingsLanguage: 'english', volume: 1, volumeLeveling: false });
+    plugin.prepareOnlineAudio = async () => ({ arrayBuffer: new ArrayBuffer(8), mimeType: 'audio/mpeg' });
+    const play = () => plugin.playOnlineChunk('Example.', 1, 1);
+    const before = controlNotices.length;
+    assert.equal(await play(), 'ended');
+    assert.equal(controlNotices.length, before);
+    Object.assign(plugin.settings, change);
+    assert.equal(await play(), 'ended');
+    assert.equal(await play(), 'ended');
+    assert.equal(controlNotices.length, before + 1);
+    assert.match(controlNotices.at(-1).message, /Use device volume controls/);
+  }
 });
 
 test('each online audio applies persistent playback settings and detaches event handlers', async () => {
@@ -1407,7 +1581,7 @@ test('audio export requires an online engine and explicit confirmation, with a s
   plugin.settings.speechEngine = 'mimo'; plugin.openAudioExport();
   const modal = plugin.exportModal;
   assert.equal(modal.busy, false); assert.equal(modal.startButton.disabled, false);
-  assert.ok(modal.contentEl.all().some((el) => el.textContent.includes('synthesized again')));
+  assert.ok(modal.contentEl.all().some((el) => el.textContent.includes('may incur charges') && el.textContent.includes('only unfinished chunks')));
   plugin.openAudioExport(); assert.equal(plugin.exportModal, modal);
   modal.close(); assert.equal(plugin.exportModal, null); assert.deepEqual(modal.texts, []);
 });
@@ -1791,7 +1965,7 @@ test('device cache avoids synthesis across sessions and cannot bypass consent', 
   const plugin=fixture({speechEngine:'mimo',mimoConsent:true,persistentAudioCache:true});
   const rows=new Map();let requests=0;
   plugin.deviceAudioCache=new DeviceAudioCache({get:async key=>rows.get(key),put:async(key,value)=>rows.set(key,value),clear:async()=>rows.clear()},()=>true);
-  synthesize=async()=>{requests++;return {arrayBuffer:new ArrayBuffer(64),mimeType:'audio/wav'};};
+  synthesize=async()=>{requests++;return {arrayBuffer:require('./audio-fixtures.cjs').wave().buffer,mimeType:'audio/wav'};};
   await plugin.prepareOnlineAudio({text:'Public example.',key:'1:0:0',context:{}},1);
   await new Promise(resolve=>setImmediate(resolve));
   plugin.sessionId=2;plugin.resetPreparation();

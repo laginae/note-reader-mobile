@@ -19,7 +19,7 @@ async function readPreview(p,request,loadPdfJs,mathSettings,stale) {
   if (selection) {
     const raw=settings.stripMarkdown ? preparePdfSelection(selection.text,pages) : selection.text;
     if (raw===null) return null;
-    parts=[p.prepareText(raw)];
+    parts=[p.prepareText(raw, 'pdf')];
     // Do not include surrounding page lines in a selection report.
     for (const page of pages) rows.push(...reviewRows(page.mathChanges?.filter(c=>selection.text.includes(c.source))));
   } else {

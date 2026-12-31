@@ -1,8 +1,21 @@
-# CozyCat Read Aloud Mobile: user guide
+# CozyCat Read Aloud Mobile: user guide (3.0.0)
 
 [Home](../README.md) · [简体中文](guide.zh-CN.md) · [Changelog](../CHANGELOG.md)
 
 [Online setup](#online-setup) · [Mini outline](#mini-outline) · [Device validation](#device-validation) · [Privacy](#privacy) · [PDF](#pdf-sections-and-footnotes) · [Export](#audio-export) · [Playback limits](#playback-and-limits) · [Manual install](#manual-installation) · [Development](#development)
+
+## Quick start for 3.0.0
+
+1. **Start listening.** Open a note, tap the reader icon, select a range and press Play. Device speech is the mobile default. Use the settings header to switch between English and Chinese. Search for “voice” or “buffer” to find options inside collapsed groups.
+2. **Change speed.** Choose **0.5× to 3×** on the toolbar or in the expanded player. Online and self-hosted services synthesize at normal speed. The player changes speed locally without requesting new audio just for a rate change. Device speech uses the system’s own rate control and may change on the next utterance.
+3. **Set a timer.** Tap the moon on the reading toolbar or open **Reading, outline and export → Sleep timer** in the full player. Choose **15, 30 or 60 minutes** or **Stop after current chapter**. Both views show the same countdown or stopping point. Pauses count toward a timed stop. Reopen the menu to change or cancel it. A new reading starts without a timer.
+4. **Use Bluetooth controls.** For online or self-hosted audio, enable **Playback → Advanced options → Background audio only (experimental)**. Start playback in the app first, then try the headset buttons. This option does not control system speech. [Background playback limits](#playback-and-limits)
+
+**Why does the timer offer “Stop after segment”?** It looks for a usable Markdown heading or PDF outline boundary. For a PDF, try opening its outline before starting playback. If the chapter cannot be identified, the timer stops at the end of the current reading segment instead. The stopping point can be approximate. App suspension may delay timer checks.
+
+**Will the audio fade out?** On supported devices, online or self-hosted audio fades over the last five seconds of a timed stop or briefly before a chapter or segment ends. It stops without a jump in volume. Cancel during the fade to keep listening at the current volume setting. Device speech stops without a player fade. [Volume controls and device limits](#playback-and-limits)
+
+**Interrupted export? Keep the dialog open.** If it shows how many segments were kept, you have up to **10 minutes** to continue in that dialog. [Resume an export](#audio-export)
 
 ## Shadowing
 
@@ -24,6 +37,14 @@ Light and dark backgrounds, with the playback indicator on the right. The demo s
 
 ## Reading previews
 
+**Selections.** If the reader cannot verify the selected text or its starting point, return to the source and select it again. For a PDF, wait for the text layer to load and select a distinctive phrase in one column. The reader won’t start at the top of the page instead.
+
+**Extracted text.** Text from PDFs, HTML and OCR is not parsed as Markdown. For example, `100%% finished` won’t cause the rest of a passage to be treated as a comment.
+
+**Markdown footnotes.** With **Strip Markdown** on, the reader skips markers such as `[^1]` but keeps the note text in `[^1]: Source details` and inline notes such as `^[A short explanation]`. PDF footnotes use separate layout settings.
+
+**Mixed Chinese and English.** A short formula follows the surrounding sentence. For example, `$x > 0$` can read as “x 大于 0” in Chinese or “x greater than 0” in English. An abbreviation like `SOC` in a Chinese sentence won’t by itself trigger an English reading. When the context is unclear, the reader uses **Math reading language**. Your selected voice stays the same.
+
 **Parentheses in prose.** Keep the words with natural pauses, leave punctuation unchanged, or omit asides. Check the local preview before omitting important details.
 
 **Check a PDF before listening.** In **Reading, outline and export**, preview the current page or selected text. Both commands work locally and can show examples of detected changes. For long PDFs, progress covers the loaded portion until more pages arrive. Export waits for the full range.
@@ -38,7 +59,13 @@ Create a key in the [MiMo console](https://platform.xiaomimimo.com/), select its
 
 ### OpenRouter
 
-Refresh the public voice list manually. Strict endpoint filtering uses a catalog less than one hour old and excludes safety retention. Also choose ZDR only for Google and other models in [account settings](https://openrouter.ai/settings/privacy), with content logging and sharing disabled. [ZDR requests depend on account policy](https://openrouter.ai/docs/guides/features/zdr); no training does not mean no retention.
+**OpenRouter defaults.** Desktop and mobile both start with **Kokoro 82M** (`hexgrad/kokoro-82m`) and **Emma** (`bf_emma`, UK English). Updating the plugin keeps your saved model and voice. This preset does not turn on online speech.
+
+**Strict endpoint filter.** Select OpenRouter, click **Refresh catalog** once, then enable **Strict endpoint filter**. The public catalog lasts only for this plugin run. Once it is an hour old, the next strict synthesis request triggers a recheck. There is no hourly background poll. Catalog checks send neither reading text nor API keys. Synthesis still sends the text you choose to read.
+
+If the check fails or the model has no eligible endpoint explicitly listed without safety retention, synthesis stops without relaxing the filter. Refresh manually after a plugin reload or a failed refresh. If no route qualifies, choose another model.
+
+Built-in choices include Qwen3 TTS (serena), Chatterbox, Voxtral 3.1, Inworld Flash and MAI-Voice 2.1. Also choose ZDR only for Google and other models in [account settings](https://openrouter.ai/settings/privacy), with content logging and sharing disabled. [ZDR requests depend on account policy](https://openrouter.ai/docs/guides/features/zdr); no training does not mean no retention.
 
 Choose **OpenRouter** under **Speech service**, select your API secret, model and voice, then turn on **Allow online processing**.
 
@@ -81,7 +108,9 @@ Voice/API references: [OpenAI speech](https://developers.openai.com/api/docs/gui
 
 Stop any active reading or export before testing a voice. Use **Stop test** to cancel. Self-hosted speech uses your HTTPS endpoint, not a model running on the phone. Advanced chunk and prefetch controls are under Playback.
 
-Playback settings offer independent switches for the editor reading menu and the optional Editing Toolbar speaker icon. The icon defaults to selected text, with an option to read from the selection to the document end. It requires a selection and an enabled Editing Toolbar plugin.
+Under **Playback → Reading shortcuts**, the editor context menu and **Floating toolbar reading icon** have separate switches. The icon requires the optional Editing Toolbar plugin and a text selection. It reads the selection by default. Set **Floating icon action** to **Read from selection** to continue to the end instead.
+
+CozyCat updates its own Editing Toolbar entry only when you explicitly toggle the icon or change its action. Startup, language changes and unrelated settings saves do not rewrite the toolbar. If the icon or tooltip is stale, switch the icon off and on, then select text again.
 
 ## Highlights
 
@@ -146,7 +175,7 @@ Compatibility can vary by device, theme and PDF layout. Outlines, footnotes, HTM
 
 ### Phone controls
 
-The reader icon and `Show reading toolbar` command open a compact bar above the current note or PDF, below its title bar, without switching to a separate tab. The controls reserve their own space outside the document scroll area to avoid iOS floating bottom navigation. Select a reading scope and press Play. Pause/resume, previous/next chunk, current-audio seeking and playback speed are available beside the document. Seeking only applies to loaded online audio, not system speech.
+The reader icon and `Show reading toolbar` command open a compact bar above the current note or PDF, below its title bar, without switching to a separate tab. The controls reserve their own space outside the document scroll area to avoid iOS floating bottom navigation. Select a reading scope and press Play. Pause/resume, previous/next chunk, current-audio seeking and playback speed are available beside the document. The current-audio slider seeks within loaded online audio only. The expanded player’s overall timeline can also jump to segment starts for system speech.
 
 The square Stop button ends reading or cancels PDF extraction while keeping the bar open. Expand opens the full player. Its back arrow returns to the document without stopping playback; Close stops and hides the reader. Select text and choose Continue from selection to start there. The source selection is retained in memory before opening the panel, not written to settings; select it again after editing the document. Stopping cannot undo a speech request already sent to a provider or its charges.
 
@@ -155,7 +184,7 @@ On phones, opening the reading bar temporarily keeps the current pane's native t
 - Read selected note or PDF text
 - Continue reading from a selected position
 - Read an entire active note or text-based PDF
-- Resume from a privacy-bounded saved position
+- Resume from a saved position. Resuming within a part requires the original audio and a reliable match for both the source position and speech configuration.
 - Coordinate-aware single-column, two-column, and mixed-layout PDF ordering
 - Optional local PDF header/footer filtering, enabled by default
 - PDF bookmarks or an inferred outline, section reading and a one-document in-memory outline cache
@@ -181,7 +210,7 @@ The plugin has no developer relay server or built-in telemetry. By default, play
 
 Settings, optional resume records and explicitly exported audio stay in the vault and may be synchronized by your chosen sync service. OS, Obsidian and provider policies are separate. Stopping/timing out cannot undo processing or billing already begun. Failed requests are not automatically retried, and raw provider error bodies are not displayed.
 
-OpenRouter defaults to Kokoro `bf_emma` (UK English female); presets also include Chinese and US English voices. Selecting another model chooses its own default, while saved voice choices remain unchanged on upgrade. Microsoft compatibility voice IDs may be rejected by a route even when accepted elsewhere. Models, voices, account access and prices remain provider-dependent.
+If you switch models, check the new model’s default voice before listening. A Microsoft compatibility voice ID can work on one route but fail on another. Availability and prices depend on the provider.
 
 PDF parsing and reading-order calculation happen locally. Image-only PDFs require OCR before they can be read.
 
@@ -189,17 +218,23 @@ PDF parsing and reading-order calculation happen locally. Image-only PDFs requir
 
 On Markdown, local HTML or PDF files, tap the outline icon or choose Document outline in the expanded player. Tap a title to locate the source and close the outline without changing playback. The adjacent range icon selects a section for Read section or Read from section. Section reading includes its subsections and stops before the next same-level or higher-level heading. HTML uses h1-h6 headings and needs HTML Reader for navigation. PDF bookmarks take priority over inference; unsupported exact navigation falls back to the page with a notice. Unresolved HTML navigation keeps the panel open rather than guessing a location.
 
+Ordinary reading can start while later PDF pages are still being processed. Resuming, reading footnotes separately or choosing certain ranges can require more pages up front. For two columns, alternating headers or dense footnotes, compare the page and selection previews with the source. Cropping, rotation or missing coordinates may leave some margin text in the reading. Reselect the starting point if a highlight does not match.
+
 Reopening the same unchanged PDF uses a single-document memory cache. Refresh explicitly rescans it; file changes or header-filter changes invalidate it. The cache is not written to settings and is cleared on plugin unload. Nothing is written back to the PDF.
 
 Reading content > PDF footnote reading defaults to Body only. Smaller bottom-page text with a marker and a separating gap may be identified as a note; uncertain text stays in the body. Choose Original order to retain notes, or Footnotes only to read them separately. The toolbar scope menu also offers Read PDF footnotes only without changing the setting. Selection-only reading preserves the selected text. Notes are separated by page layout, not linked semantically to individual citations.
 
 ## Local HTML
 
-Install and enable the **HTML Reader** community plugin to open `.html` or `.htm` files in the vault. Full-file reading parses the saved HTML locally, without executing scripts or loading page resources. For an accessible HTML Reader frame, selected-text and selected-position reading use the actual rendered selection. A reloaded frame or changed file may require selecting again. Script-generated content that is absent from the saved file is not included in full-file reading; external webpages and HTML highlighting are not included.
+Install and enable the **HTML Reader** community plugin to open `.html` or `.htm` files in the vault. Full-file reading parses the saved HTML locally, without executing scripts or loading page resources. For an accessible HTML Reader frame, selected-text and selected-position reading use the actual rendered selection. A reloaded frame or changed file may require selecting again. Script-generated content that is absent from the saved file is not included in full-file reading; accessible HTML Reader views support passage highlighting when the text can be located reliably. External web pages are not supported.
 
 ## Audio Export
 
-Start a reading range with an online engine, expand the player and choose Export reading audio (also available as a command). Confirm the displayed chunk/character count. Export synthesizes that entire range again, not just the remaining audio, so it may incur additional provider charges. Playback is paused; existing service consent still applies.
+1. Start reading with an online or self-hosted voice. Expand **Reading, outline and export** and tap **Export reading audio**, or use **Export current reading range to WAV**. If PDF pages are still being processed, wait for the full range before confirming.
+2. Check the segment and character counts and tap **Confirm and export**. Playback pauses. The first export synthesizes the **entire range** from the reading queue, not just the unplayed portion. It does not stitch together the playback cache and may incur additional charges.
+3. If synthesis is interrupted and the dialog reports kept segments, **leave the dialog open**. Check the reused and remaining counts and remaining characters. Tap **Confirm and resume export** within **10 minutes** of the interruption. Only unfinished segments are requested after confirmation. Failed and already-sent requests may still be billed.
+
+Only successfully decoded mono PCM audio is retained for resumption, in memory in this dialog. Closing it or reaching the deadline clears that audio. Reopening cannot resume it. The plugin checks the same reading session, queue, processed text, online configuration and consent. It does not reopen the original file. If you edited the source, restart reading before exporting. A failed save does not trigger automatic resynthesis. Check the destination before starting over.
 
 The result is a normal-speed, mono, 16-bit WAV under `Note Reader Audio/` in the vault. Player speed and volume are not baked into it. No desktop executable is required, no files are overwritten, and exported content may be synchronized by your vault sync service. Close the export window to cancel future requests; already-sent requests and an already-started file write cannot be recalled. System speech cannot be exported. Mobile limits are 30,000 characters and 32 MiB output; choose a shorter selection or section if needed. Oversized/failed synthesis produces no completed export, but requests already sent may still be billed.
 
@@ -220,11 +255,17 @@ It must return MP3 or WAV bytes. If a remote secret is selected, it is sent as a
 
 ## Playback and Limits
 
-**Session audio and continuity:** already prepared audio is reused within the same reading session (up to 64 parts / 16 MiB of cached audio bytes, excluding active responses and playback). In Playback settings, **Prepare the next audio part** is off by default. Enabling it permits one upcoming part to be synthesized alongside the current one, with at most two synthesis operations in flight. Future text may be sent and billed even if you never listen to it. Rapid jumps prioritize the latest queued target; sent requests cannot necessarily be cancelled and may still delay it. Pause prevents new queued work. Stop, changing documents or changing the voice/provider clears reusable session audio; exports and saved positions are untouched. Privacy settings also provide **Clear session audio**.
+**Volume leveling** is off by default. For online or self-hosted audio, it reduces louder parts locally from the next segment without boosting quiet ones or changing exports. If the system controls volume, the player slider, leveling and sleep timer fade-out may be unavailable. Use the device volume buttons. The timer can still stop reading, and your saved preferences stay intact.
+
+**Session audio and continuity:** already prepared audio is reused within the same reading session (up to 64 parts / 16 MiB of cached audio bytes, excluding active responses and playback). Under **Playback → Advanced options**, **Prepare the next audio part** is off by default. Enabling it permits one upcoming part to be synthesized alongside the current one, with at most two synthesis operations in flight. Future text may be sent and billed even if you never listen to it. Rapid jumps prioritize the latest queued target; sent requests cannot necessarily be cancelled and may still delay it. Pause prevents new queued work. Stop, changing documents or changing the voice/provider clears reusable session audio; exports and saved positions are untouched. To stop playback and release session audio, use **Privacy → Clear caches and history → Clear session audio**. This keeps exports, credentials and saved positions.
 
 **Optional device audio reuse:** Privacy > **Reuse audio on this device** is off by default. Online/self-hosted audio can be reused across sessions for up to 24 hours / 64 MiB / 128 parts, with an 8 MiB limit per part. IndexedDB storage stays outside the vault; records contain audio, numeric metadata and hashed keys, not note text or credentials. Audio can still contain private content and is not encrypted by the plugin; OS backups may include it. Expired entries are removed on use, enabled startup and every ten minutes while enabled. Disable the option or use **Clear reusable device audio** to remove this separate cache. Storage failure falls back to normal synthesis and may incur charges. System speech and exports do not use it.
 
-**Experimental background audio:** Playback > Advanced options > **Background audio only** is off by default. For online/self-hosted audio it avoids deliberately pausing when the app is hidden, stops hidden UI redraws, and exposes supported system play/pause, stop, seek and segment controls. Lock-screen metadata uses only the plugin name. It does not keep iOS alive or guarantee lock-screen continuity; system speech still pauses. Physical iPhone/iPad testing is required before relying on it for long background sessions.
+**Disable reuse, clear a copy or revoke permission?** Turning off **Reuse audio on this device** disables reuse and attempts to clear the cache. **Clear reusable device audio** invalidates old reads and writes but leaves the switch on, so new eligible audio can be saved. Retry if clearing fails. Clearing the cache does not revoke permission. Revoking the active service’s permission stops the affected reading; cached audio cannot bypass consent. Requests already sent cannot be recalled.
+
+**Experimental background audio:** **Playback → Advanced options → Background audio only (experimental)** is off by default. The app normally pauses when hidden. With the option enabled, online and self-hosted audio can try to keep playing. Supported lock-screen and Bluetooth controls can play, pause, stop, use previous/next track to move between reading segments, or seek within the current audio part. Media metadata contains the plugin name, not the document title or text.
+
+If another player owns the media controls, use the in-app toolbar. System speech still pauses in the background. iOS may suspend the app. Continuous lock-screen playback, individual headset buttons and precise timer delivery are not guaranteed. Physical-device validation is still needed.
 
 **Waiting-time diagnostics:** run **Copy playback waiting-time summary** to copy bounded numeric statistics from this plugin session. Nothing is uploaded or written to disk automatically; the report contains no text, paths, voices or keys. It measures preparation, queueing, foreground waiting and the browser's playback-start event, not physical speaker output. `sessionToPlaying` starts when the reading queue is ready, not at the original click; extraction, when measured, is separate. Paused time is excluded from jump/gap intent measurements. First-time synthesis and slow providers still require waiting. Developers can run `npm run benchmark:playback` for a network-free synthetic comparison, not a real-provider speed claim.
 
@@ -242,10 +283,9 @@ Concise style recognizes short intervals when nearby prose explicitly identifies
 
 Filtering is conservative: uncertain edge text, larger titles and numbered headings are retained. When starting partway through a PDF, up to three preceding pages provide local recognition evidence but are not read aloud. Unique headers, unusual margins, rotated pages or missing text coordinates may remain unfiltered; disable the setting if body text is omitted.
 
-- Online synthesis uses normal speed; playback rate is applied locally, avoiding doubled speed or a new paid synthesis merely to change speed. System speech rate/volume changes may apply at the next utterance.
 - The five-second buttons and current-audio slider only seek within the loaded online audio, not future chunks or system speech.
-- PDF extraction finishes before playback; this is not the desktop progressive-PDF implementation. Image-only PDFs need OCR.
-- Highlighting, PDF bookmark editing and Web viewer/Copilot integration are not included in this release.
+- Scans without a usable text layer need OCR first. Passage highlighting requires a reliable match and does not track individual words.
+- Mobile does not write PDF bookmarks or integrate with external Web viewer pages or Copilot.
 - Reading-order and resume anchors are heuristic. Complex PDFs and changed files may need a new selected starting point.
 - Background/lock-screen playback is not guaranteed. Hidden playback pauses by default; the experimental opt-in applies only to online/self-hosted audio.
 - If the device blocks autoplay, tap Resume to play the retained audio; this does not request another synthesis.
@@ -263,6 +303,7 @@ This is a separate plugin and does not modify or replace the [desktop edition](h
 | PDF header/footer filtering | Default-on local heuristic; can be disabled | Supported |
 | PDF outlines and footnote separation | Supported | Supported |
 | Local HTML and audio export | HTML Reader integration; WAV export from online engines | Supported |
+| Resume interrupted export synthesis | In memory in the same dialog, up to 10 minutes | Temporary audio in the same plugin run, up to 30 minutes |
 | Passage highlighting | Supported when the text can be located | Supported |
 | PDF bookmark writing, Web viewer, Copilot | Not included | Supported |
 

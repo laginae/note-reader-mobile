@@ -136,6 +136,10 @@ async function synthesizeOpenRouter(text, settings, app, requestFn, context = {}
   if (settings.openRouterConsent !== true) {
     throw new Error('Enable OpenRouter online processing in settings before sending text.');
   }
+  if (settings.strictSpeechRoutes && !require('@laginae/note-reader-core/speech-catalog').currentCatalog()) {
+    await require('./catalog-client').renewStrictCatalog();
+    context.assertCurrent?.();
+  }
   const key = readSecret(app, settings.openRouterSecretName, 'OpenRouter API');
   return postForAudio({
     url: OPENROUTER_ENDPOINT,

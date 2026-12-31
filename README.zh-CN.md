@@ -10,7 +10,7 @@
 
 [安装与开始](#安装与开始) · [选择音色](#选择音色) · [使用指南](docs/guide.zh-CN.md) · [隐私边界](#隐私边界)
 
-[2.6.3](docs/releases/2.6.3.md) · Cozy Read Aloud Mobile 已更名为 **CozyCat Read Aloud Mobile**，直接更新即可保留设置。[全部更新日志](CHANGELOG.md)
+[3.0.0](docs/releases/3.0.0.md) · 睡眠定时、阅读视图选区和目录定位改进。直接更新即可保留设置。[全部更新日志](CHANGELOG.md)
 
 自动跟随和后台播放仍为实验性功能，默认关闭。[设备兼容性](#真机验证)
 

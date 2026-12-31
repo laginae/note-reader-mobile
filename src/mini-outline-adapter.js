@@ -30,7 +30,7 @@ function mobileMiniAdapter(plugin) {
         resting: !!plugin.practice?.waiting,
         canToggle: active && plugin.phaseOverride !== 'extracting', canStop: active, canSeek: active && !!plugin.canSeekAudio?.(),
         canRate: active && plugin.settings.speechEngine !== 'system', canVolume: active && plugin.settings.speechEngine !== 'system',
-        minRate: 0.5, maxRate: 2, title: plugin.sourceLabel };
+        minRate: 0.5, maxRate: 3, title: plugin.sourceLabel };
     },
     togglePlayback: () => plugin.togglePause(),
     stopPlayback: () => plugin.stopReading({ quiet: true }),

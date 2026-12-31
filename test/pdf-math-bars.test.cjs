@@ -41,6 +41,16 @@ test('only a measured overbar decorates its own glyph; inclusive and strict comp
   assert.equal((speech.match(/bar/g)||[]).length,2);
   assert.deepEqual(pdfBarOffsets(items,{fnArray:[91,22],argsArray:[[[19],[55,478,6,.5]],null]},OPS).get(first),[0]);
 });
+test('packed curves never mark a glyph or hide a later straight overbar',()=>{
+  const left=item('𝑣',40,400),right=item('𝑣',80,400);
+  const first=rect(40,408)[1][0].slice(0,-1), last=rect(80,408)[1][0];
+  for (const curve of [[3,0,1,2,3],[2,0,1,2,3,4,0]]) {
+    const path=Float32Array.of(...first,...curve,4,...last);
+    const marks=pdfBarOffsets([left,right],list([OPS.fill,[path]]),OPS);
+    assert.equal(marks.has(left),false);
+    assert.deepEqual(marks.get(right),[0]);
+  }
+});
 test('fraction rules, underlines, clipping boxes, transformed drawings and text in real scripts are not overbars',()=>{
   const v=item('𝑣',40,400),num=item('2',40,411,5,'body'), plain=item('v',70,400,6,'body');
   assert.equal(pdfBarOffsets([v,num,plain],list(rect(40,408),rect(40,398),rect(70,408),rect(40,408,45)),OPS).size,0);

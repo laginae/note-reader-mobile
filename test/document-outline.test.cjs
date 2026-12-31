@@ -26,6 +26,22 @@ test('Markdown ignores fenced examples and frontmatter; sections include childre
   assert.ok(sectionText(data, 0, false).includes('## Child')); assert.ok(!sectionText(data, 0, false).includes('# Two'));
   assert.ok(sectionText(data, 1, true).includes('# Two'));
 });
+test('cached and scanned headings use visible titles and original section boundaries', () => {
+  const lines = ['---', '# One', '\u{1F600}', '%%', '# Hidden', '%%', '<!--', '# Hidden', '-->',
+    '~~~', '# Hidden', '~~~', '## Child %% OMIT %% OK', 'Tail', '', 'Two', '===', 'End'];
+  const cached = [1, 4, 7, 10, 12, 15].map(line => ({
+    heading: lines[line].replace(/^#+ /, ''), level: line === 12 ? 2 : 1, position: { start: { line } },
+  }));
+  for (const nl of ['\n', '\r\n', '\r']) for (const headings of [undefined, cached]) {
+    const raw = lines.join(nl), data = markdownOutline(raw, headings);
+    assert.deepEqual(data.entries.map(e => e.title), ['One', 'Child OK', 'Two']);
+    assert.equal(data.entries[2].offset, raw.indexOf('Two'));
+    assert.equal(sectionText(data, 0, false), raw.slice(raw.indexOf('# One'), raw.indexOf('Two')));
+  }
+  assert.deepEqual(markdownOutline('---\n# Hidden\nfield: OMIT\n---\n# OK').entries.map(e => e.title), ['OK']);
+  assert.deepEqual(markdownOutline('---\n# OMIT\n---\n# Visible').entries.map(e => e.title), ['Visible']);
+  assert.deepEqual(markdownOutline('---\n# Visible').entries.map(e => e.title), ['Visible']);
+});
 test('HTML headings preserve hierarchy, entities, IDs and duplicate section offsets', () => {
   const data = htmlOutline('<nav><h2>Menu</h2></nav><h1 id="a">A &amp; B</h1><p>first</p><h2>Same</h2><p>child</p><h1>Same</h1><p>last</p><h2 hidden>Hidden</h2>');
   assert.deepEqual(data.entries.map((e) => e.title), ['A & B', 'Same', 'Same']);

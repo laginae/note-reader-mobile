@@ -1,5 +1,6 @@
 'use strict';
 const { validAudioId } = require('@laginae/note-reader-core/audio-checkpoint');
+const { validateWave, validateMp3 } = require('./audio-data');
 
 function newAudioId() {
   try { return Array.from(globalThis.crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2, '0')).join(''); }
@@ -10,6 +11,17 @@ const TTL_MS = 24 * 60 * 60 * 1000;
 const MAX_BYTES = 64 * 1024 * 1024;
 const MAX_ITEM_BYTES = 8 * 1024 * 1024;
 const MAX_ENTRIES = 128;
+function validCachedAudio(value) {
+  const bytes = value?.arrayBuffer;
+  if (!(bytes instanceof ArrayBuffer) || !bytes.byteLength || bytes.byteLength > MAX_ITEM_BYTES) return false;
+  try {
+    if (value.mimeType === 'audio/wav') validateWave(bytes);
+    else if (value.mimeType === 'audio/mpeg') validateMp3(bytes);
+    else return false;
+    return true;
+  } catch { return false; }
+}
+
 function canonical(value) {
   if (Array.isArray(value)) return value.map(canonical);
   if (!value || typeof value !== 'object') return value;
@@ -22,11 +34,8 @@ async function digest(value) {
   return Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('');
 }
 async function audioCacheKey(text, settings, context = {}, sourceText = text) {
-  // Only synthesis-affecting configuration; never persist this preimage.
-  const fields = Object.keys(settings).filter(key => /^(speechEngine|systemVoice|edgeTts|azure|openRouter|mimo|byok|remote|speed$|speechTerms|mathReadingLanguage|academic|scriptPath|speaker|reference)/.test(key));
-  const version = settings.speechEngine === 'mimo' ? 'cozy-mimo-once-v2' : 'cozy-audio-v1';
-  return digest([version, text, sourceText, canonical(Object.fromEntries(fields.map(key => [key, settings[key]]))),
-    canonical(settings.openRouterContext === true ? context : {})]);
+  const { synthesisKey } = require('@laginae/note-reader-core/synthesis-key');
+  return digest(['cozy-audio-v3', canonical(synthesisKey(text, settings, context, sourceText))]);
 }
 function expired(row, now) {
   return !Number.isFinite(row?.created) || row.created > now || row.created + TTL_MS <= now;
@@ -44,7 +53,8 @@ function evictionKeys(rows, now) {
 class IndexedAudioStore {
   constructor(namespace, indexedDB = globalThis.indexedDB) { this.namespace = namespace; this.indexedDB = indexedDB; }
   async open() {
-    if (!this.pending) this.pending = digest(this.namespace).then(hash => new Promise((resolve, reject) => {
+    if (this.pending) return this.pending;
+    const pending = this.pending = digest(this.namespace).then(hash => new Promise((resolve, reject) => {
       if (!this.indexedDB) return reject(new Error('Device storage unavailable'));
       const request = this.indexedDB.open(`cozy-audio-${hash}`, 1);
       let timedOut = false;
@@ -55,10 +65,11 @@ class IndexedAudioStore {
       };
       request.onsuccess = () => { clearTimeout(timer); const db = request.result;
         if (timedOut) { db.close(); return; }
-        db.onversionchange = () => { db.close(); this.pending = null; }; resolve(db); };
-      request.onerror = request.onblocked = () => { clearTimeout(timer); reject(new Error('Device storage unavailable')); };
+        db.onversionchange = () => { db.close(); if (this.pending === pending) this.pending = null; }; resolve(db); };
+      request.onerror = request.onblocked = () => { timedOut = true; clearTimeout(timer); reject(new Error('Device storage unavailable')); };
     }));
-    return this.pending;
+    try { return await pending; }
+    catch (error) { if (this.pending === pending) this.pending = null; throw error; }
   }
   async transaction(action) {
     const db = await this.open();
@@ -96,11 +107,13 @@ class IndexedAudioStore {
     });
   }
   clear() { return this.transaction((meta, audio) => { meta.clear(); audio.clear(); }); }
+  delete(key) { return this.transaction((meta, audio) => { meta.delete(key); audio.delete(key); }); }
   async close() { if (this.pending) { try { (await this.pending).close(); } catch {} this.pending = null; } }
 }
 class DeviceAudioCache {
   constructor(store, enabled = () => false, now = () => Date.now()) {
     this.store = store; this.enabled = enabled; this.now = now; this.generation = 0; this.tail = Promise.resolve();
+    this.origins = new WeakMap();
   }
   token() { return this.generation; }
   serialize(action) {
@@ -112,17 +125,23 @@ class DeviceAudioCache {
     if (!key || !this.enabled()) return null;
     const generation = this.generation;
     try {
-      const value = await this.serialize(() => this.store.get(key, this.now()));
-      if (generation !== this.generation || !this.enabled() || !value?.arrayBuffer?.byteLength
-        || value.arrayBuffer.byteLength > MAX_ITEM_BYTES) return null;
+      const value = await this.serialize(async () => {
+        const stored = await this.store.get(key, this.now());
+        if (stored == null || validCachedAudio(stored)) return stored;
+        // Keep removal in the same queue slot so a replacement cannot be deleted.
+        await this.store.delete?.(key);
+        return null;
+      });
+      if (!value || generation !== this.generation || !this.enabled()) return null;
+      this.origins.set(value, { key, generation });
       return value;
     } catch { this.failed = true; return null; }
   }
   async put(key, value, generation) {
-    if (!key || !this.enabled() || generation !== this.generation || !value?.arrayBuffer?.byteLength
-      || value.arrayBuffer.byteLength > MAX_ITEM_BYTES) return;
+    if (!key || !this.enabled() || generation !== this.generation || !validCachedAudio(value)) return;
+    this.origins.set(value, { key, generation });
     // Persist only audio and numeric alignment, even if a provider adds other fields.
-    const safe = { ...(validAudioId(value.audioId) ? {audioId: value.audioId} : {}), arrayBuffer: value.arrayBuffer, mimeType: ['audio/mpeg','audio/wav','audio/ogg'].includes(value.mimeType) ? value.mimeType : 'audio/mpeg',
+    const safe = { ...(validAudioId(value.audioId) ? {audioId: value.audioId} : {}), arrayBuffer: value.arrayBuffer, mimeType: value.mimeType,
       sentenceCues: (Array.isArray(value.sentenceCues) ? value.sentenceCues : []).slice(0,4096)
         .filter(cue => ['start','end','time','until'].every(field => Number.isFinite(cue?.[field])))
         .map(({start,end,time,until}) => ({start,end,time,until})) };
@@ -135,6 +154,21 @@ class DeviceAudioCache {
     try { await this.serialize(() => this.store.prune(this.now())); } catch { this.failed = true; }
   }
   clear() { this.generation++; return this.serialize(() => this.store.clear()); }
+  discard(key) { return this.serialize(() => this.store.delete?.(key)).catch(() => {}); }
+  // A media decoder can still reject a structurally valid file. A late error
+  // must not remove newer audio generated for the same source.
+  async discardAudio(value) {
+    const origin = this.origins.get(value);
+    if (!origin) return;
+    this.origins.delete(value);
+    try {
+      await this.serialize(async () => {
+        if (!this.enabled() || origin.generation !== this.generation) return;
+        const stored = await this.store.get(origin.key, this.now());
+        if (stored && stored.audioId === value.audioId) await this.store.delete?.(origin.key);
+      });
+    } catch { this.failed = true; }
+  }
   close() { this.generation++; return this.serialize(() => this.store.close()); }
 }
 function deviceCacheFor(plugin) {

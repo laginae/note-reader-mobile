@@ -32,7 +32,7 @@ class PdfFeed {
     const chunks = p.buildPdfChunks(pages,{...this.context,chunker:this.chunker,last});
     this.context = {};
     const rest = this.chunker.pending();
-    const blocks = this.pendingBlocks.concat(pdfHighlightBlocks(pages, t=>p.prepareText(t)));
+    const blocks = this.pendingBlocks.concat(pdfHighlightBlocks(pages, t=>p.prepareText(t, 'pdf')));
     const ranges = mapSpeechBlocks(blocks,rest ? chunks.concat({text:rest}) : chunks);
     // Carry only the unspoken suffix and its original page rectangles.
     let left = compact(rest).length;
