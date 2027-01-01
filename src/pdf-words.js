@@ -75,13 +75,13 @@ class MobilePdfWords {
     this.key=key;
     const precise=this.word.draw(word ? pdfRects(this.runs,this.text,word) : []);
     const sentence=cue && (mode!=='word'||!precise) && cue.sentence;
-    if (this.active!==sentence?.start) {
+    if (this.active!==sentence?.start || !this.sentence.marks.every(el=>el.isConnected)) {
       this.active=sentence?.start;
       this.sentence.draw(sentence ? pdfRects(this.runs,this.text,sentence) : []);
     }
     const hide=!!(this.sentence.marks.length || mode==='word' && precise);
     for (const overlay of overlays) overlay.classList.toggle('cozycat-pdf-muted',hide);
   }
-  clear(){ this.sentence.clear(); this.word.clear(); }
+  clear(){ this.active=this.key=undefined; this.sentence.clear(); this.word.clear(); }
 }
 module.exports={MobilePdfWords,viewportRect};

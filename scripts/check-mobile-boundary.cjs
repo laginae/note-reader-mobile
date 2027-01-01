@@ -13,9 +13,18 @@ assert.equal(manifest.version, lock.packages[''].version);
 const core = lock.packages['node_modules/@laginae/note-reader-core'];
 if (pkg.dependencies['@laginae/note-reader-core'] === 'file:../note-reader-core' && !process.env.CI) {
   // Local cross-repository development only. CI always requires a published, pinned revision.
-  assert.equal(core.resolved, 'file:../note-reader-core');
-  assert.equal(core.version, require('../../note-reader-core/package.json').version);
-  assert.equal(core.version, require('../node_modules/@laginae/note-reader-core/package.json').version);
+  // npm links a relative dependency by default; --install-links makes a copy.
+  if (core.link === true) {
+    assert.equal(core.resolved, '../note-reader-core');
+    assert.equal(fs.realpathSync(path.join(root,'node_modules/@laginae/note-reader-core')),
+      fs.realpathSync(path.join(root,'../note-reader-core')));
+  } else {
+    assert.equal(core.resolved, 'file:../note-reader-core');
+  }
+  const locked = core.link === true ? lock.packages[core.resolved] : core;
+  assert.equal(locked.version, require('../../note-reader-core/package.json').version);
+  assert.equal(locked.version, require('../node_modules/@laginae/note-reader-core/package.json').version);
+  require('../../note-reader-core/scripts/check-local-core.cjs').checkLocalCore(root);
   require('../../note-reader-core/scripts/check-mobile-boundary.cjs').checkMobileBoundary();
 } else {
   assert.match(core.resolved, /^git\+https:\/\/github\.com\/laginae\/note-reader-core\.git#[a-f0-9]{40}$/);

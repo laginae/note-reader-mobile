@@ -5,6 +5,7 @@ const { htmlReaderDocument, extractHtmlTree } = require('./html-text');
 const { browsingIndex, elementHeading, pdfViewer, scrollDocumentEdge } = require('./mini-outline-position');
 const { academicOptions } = require('@laginae/note-reader-core');
 const { locateReadingTarget } = require('./reading-follow');
+const { supportsPlaybackVolume } = require('./playback-level');
 
 function mobileMiniAdapter(plugin) {
   const workspace = plugin.app.workspace;
@@ -29,7 +30,8 @@ function mobileMiniAdapter(plugin) {
         preparing: ['synthesizing','extracting'].includes(plugin.phaseOverride || plugin.queue?.status) || !!plugin.activeAudio?.noteReaderPendingMetadata,
         resting: !!plugin.practice?.waiting,
         canToggle: active && plugin.phaseOverride !== 'extracting', canStop: active, canSeek: active && !!plugin.canSeekAudio?.(),
-        canRate: active && plugin.settings.speechEngine !== 'system', canVolume: active && plugin.settings.speechEngine !== 'system',
+        canRate: active && plugin.settings.speechEngine !== 'system',
+        canVolume: active && plugin.settings.speechEngine !== 'system' && supportsPlaybackVolume(),
         minRate: 0.5, maxRate: 3, title: plugin.sourceLabel };
     },
     togglePlayback: () => plugin.togglePause(),
@@ -37,7 +39,8 @@ function mobileMiniAdapter(plugin) {
     seekPlaybackBy: seconds => plugin.seekAudioBy(seconds),
     setPlaybackRate: speed => plugin.setPlaybackSpeed(speed, { announce: true }),
     setPlaybackVolume: async value => {
-      plugin.applyVolume(value); plugin.showPlaybackVolumeNotice(plugin.settings.volume);
+      if (plugin.applyVolume(value) === false) return;
+      plugin.showPlaybackVolumeNotice(plugin.settings.volume);
       await plugin.saveSettings();
     },
     playbackError: error => plugin.fail(error),
@@ -91,7 +94,7 @@ function mobileMiniAdapter(plugin) {
       if (cancelled() || adapter.busy()) return;
       if (!valid(view, data)) throw Error('Changed');
       const start = onStarted ? { onStarted } : {};
-      if (data.kind === 'markdown') return plugin.startTextSession(sectionText(data, index, remaining), {
+      if (data.kind === 'markdown') return plugin.startTextSession(sectionText(data, index, remaining, plugin.settings.settingsLanguage === 'chinese'), {
         ...start, file: data.file, kind: 'markdown', sourceLabel: data.entries[index].title, sourceText: data.text, sourceOffset: data.entries[index].offset,
       });
       return plugin.readPdfSection(data.file, data.key, { ...data, kind: data.kind === 'pdf' ? undefined : data.kind }, index, remaining, start);

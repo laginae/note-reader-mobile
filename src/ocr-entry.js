@@ -45,7 +45,8 @@ function addOcrSettings(container,plugin,Setting){
   new Setting(container).setName(t(plugin,'本机 OCR（实验性）','Local OCR (experimental)'))
     .setDesc(t(plugin,'默认关闭，需独立安装配套 ocr-assets 资源包；只识别指定单页，按需加载，切到后台即取消。未完成 iPhone/iPad/Android 真机验证。图片不上传；在线音色会发送识别文字。','Off by default. Install the matching ocr-assets pack separately. One page at a time, loaded on demand; backgrounding cancels OCR. Not validated on physical iPhone/iPad/Android devices. Images stay local; online voices transmit recognized text.'))
     .addToggle(toggle=>toggle.setValue(plugin.settings.ocrEnabled).onChange(async value=>{plugin.settings.ocrEnabled=value;if(!value)plugin.ocrModal?.close();await plugin.saveSettings();}));
-  const links=ocrInstallLinks(plugin.manifest?.version), row=container.createEl('p');
+  const version = typeof __COZY_OCR_TAG__ === 'string' ? __COZY_OCR_TAG__ : plugin.manifest?.version;
+  const links=ocrInstallLinks(version), row=container.createEl('p');
   const link=(label,url)=>{const a=row.createEl('a',{text:label});a.href=url;a.target='_blank';a.rel='noopener noreferrer';};
   link(t(plugin,'下载移动端 OCR 资源包','Download mobile OCR resource pack'),links.download);
   row.createEl('span',{text:' · '});

@@ -139,3 +139,47 @@ test('failed practice prefetch is not purchased again by the foreground', async 
   await assert.rejects(player.prepareOnlineAudio(part, 1), /without resynthesizing|未重复合成/);
   assert.deepEqual(sent, [part.text]);
 });
+
+test('untimed cached OpenRouter clip never re-bills in word/sentence mode and warns once per session in EN and ZH', async t => {
+  for (const [settingsLanguage, expected] of [
+    ['english', /cached device audio without word\/sentence timestamps/i],
+    ['chinese', /本机缓存音频.*逐词\/逐句时间戳/],
+  ]) {
+    const { player, rows, sent, keyFor } = fixture(t, ['First sentence.', 'Second sentence.']);
+    notices.length = 0;
+    Object.assign(player.settings, {
+      settingsLanguage,
+      speechEngine: 'openrouter',
+      openRouterConsent: true,
+      openRouterModel: 'hexgrad/kokoro-82m',
+      openRouterVoice: 'bf_emma',
+      readingHighlight: true,
+      highlightDetail: 'sentence',
+      speechTermsEnabled: false,
+      onlinePrefetch: false,
+    });
+    player.readingHighlights = { session: { kind: 'markdown' } };
+    const part0 = player.onlinePlan(0)[0], part1 = player.onlinePlan(1)[0];
+    rows.set(await keyFor(part0), { ...wav(), audioId: 'c'.repeat(32) });
+    rows.set(await keyFor(part1), { ...wav(), audioId: 'd'.repeat(32) });
+
+    assert.equal(await player.playOnlineParts(part0.source, 1, 1), 'ended');
+    player.queue.currentIndex = 1;
+    assert.equal(await player.playOnlineParts(part1.source, 1, 1), 'ended');
+    assert.deepEqual(sent, []);
+    assert.equal(notices.length, 1);
+    assert.match(notices[0], expected);
+
+    // Unsupported model (no routerGranularity) does not emit a false timestamp notice on a new session.
+    player.sessionId = 2;
+    player.settings.openRouterModel = 'google/gemini-3.1-flash-tts-preview';
+    player.settings.openRouterVoice = 'Sulafat';
+    player.onlinePlans.clear();
+    player.queue.currentIndex = 0;
+    const unsupportedPart = player.onlinePlan(0)[0];
+    rows.set(await keyFor(unsupportedPart), { ...wav(), audioId: 'e'.repeat(32) });
+    assert.equal(await player.playOnlineParts(unsupportedPart.source, 2, 1), 'ended');
+    assert.equal(notices.length, 1);
+    assert.deepEqual(sent, []);
+  }
+});

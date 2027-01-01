@@ -10,7 +10,7 @@ Select a passage or start a chapter from the mini outline. To find another spot,
 
 [Install and start](#install-and-start) · [Voice options](#voice-options) · [User guide](docs/guide.md) · [Privacy](#privacy)
 
-[3.2.0](docs/releases/3.2.0.md) · Improved PDF selection and passage tracking. Update in place to keep your settings. [Changelog](CHANGELOG.md)
+[3.2.1](docs/releases/3.2.1.md) · Improve sentence tracking, system voice selection and touch controls. [Changelog](CHANGELOG.md)
 
 Auto-follow and background playback are experimental and off by default. [Device compatibility](#device-validation)
 

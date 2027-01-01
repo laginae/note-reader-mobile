@@ -5,7 +5,7 @@ const { compact, mapSpeechBlocks, markdownHighlightSource } = require('./highlig
 const { extractHtmlTree, htmlReaderDocument, isHtmlFile } = require('./html-text');
 const { locateReadingTarget, watchReadingBrowse, pdfViewer } = require('./reading-follow');
 const { WordPaint } = require('@laginae/note-reader-core/word-paint');
-const { alignSentence, wantsWords } = require('@laginae/note-reader-core/word-sync');
+const { alignSentence, compactSpan, wantsWords, sectionOffset } = require('@laginae/note-reader-core/word-sync');
 const MARK = 'note-reader-mobile-speaking';
 const OVERLAY = 'note-reader-mobile-pdf-highlight';
 
@@ -37,7 +37,10 @@ class ReadingHighlights {
       source = htmlSource(doc, options, chunks, clean);
     } else if (['md', 'markdown'].includes(String(file.extension).toLowerCase()) && typeof raw === 'string') {
       const text = context.sourceText ?? view.editor?.getValue?.();
-      source = markdownHighlightSource(raw, chunks.map(c => typeof c === 'string' ? c : c.text), clean, { sourceText: text, sourceOffset: context.sourceOffset });
+      source = markdownHighlightSource(raw, chunks.map(c => typeof c === 'string' ? c : c.text), clean, {
+        sourceText: text, sourceOffset: context.sourceOffset,
+        ...(typeof this.plugin.settings.stripMarkdown === 'boolean' ? { preserveCode: !this.plugin.settings.stripMarkdown } : {}),
+      });
       this.installEditor();
     }
     if (source) this.session = { ...source, file, path: file.path, mtime: file.stat?.mtime, size: file.stat?.size };
@@ -54,9 +57,17 @@ class ReadingHighlights {
       const text = p.queue.items[index]?.text;
       for (const {block,relativeStart} of s.alignment?.[index] || []) {
         block.from = block.target.from;
-        block.text ??= s.text.slice(block.from,block.target.to);
+        if (block.text == null) {
+          block.text = s.text.slice(block.from,block.target.to);
+          const masked = s.masked?.slice(block.from,block.target.to);
+          if (masked && masked !== block.text) block.maskedText = masked;
+        }
         const aligned = alignSentence(text,cue.sentence,block,relativeStart);
-        if (aligned) { this.sync = { ...aligned, index }; break; }
+        if (aligned) {
+          const span = compactSpan(text, cue.sentence);
+          this.sync = { ...aligned, index, block, blockOffset: span ? span.start - relativeStart : undefined };
+          break;
+        }
       }
     }
     if (this.sync) this.sync.word = cue.word;
@@ -148,7 +159,24 @@ class ReadingHighlights {
           if (targets.includes(target)) rendered = section.el;
           if (data.sync) {
             this.paint ||= new WordPaint();
-            if (this.paint.bind(section.el,data.sync.text,data.sync.sentence,data.detail)) {
+            let knownStart;
+            const block = data.sync.block;
+            if (block && Number.isInteger(data.sync.blockOffset) && block.target.from >= from && block.target.to <= to) {
+              const renderedText = compact(section.el.textContent);
+              if (renderedText === block.speech) {
+                knownStart = data.sync.blockOffset;
+              } else if (!section.el.querySelector('li')) {
+                const masked = data.masked ?? data.text;
+                const sectionText = masked.slice(from,to);
+                const base = sectionOffset(sectionText,renderedText,block.target.from-from,block.speech);
+                if (base !== undefined) knownStart = base + data.sync.blockOffset;
+                else if (typeof this.plugin.prepareText === 'function' && compact(this.plugin.prepareText(sectionText)) === renderedText) {
+                  const prefix = compact(this.plugin.prepareText(masked.slice(from, block.target.from)));
+                  if (renderedText.startsWith(prefix + block.speech)) knownStart = prefix.length + data.sync.blockOffset;
+                }
+              }
+            }
+            if (this.paint.bind(section.el,data.sync.text,data.sync.sentence,data.detail,knownStart)) {
               this.paint.update(data.word);
               continue;
             }
@@ -187,11 +215,19 @@ class ReadingHighlights {
       for (const [page, rects] of groups) {
         const overlay = page.div.ownerDocument.createElement('div');
         overlay.className = OVERLAY; overlay.setAttribute('aria-hidden', 'true');
+        const vw = page.viewport?.width, vh = page.viewport?.height;
+        const scaled = Number.isFinite(vw) && vw > 0 && Number.isFinite(vh) && vh > 0;
         for (const rect of rects) {
           const mark = overlay.ownerDocument.createElement('div');
           const left = Math.min(rect[0], rect[2]), top = Math.min(rect[1], rect[3]);
-          mark.style.left = `${left}px`; mark.style.top = `${top}px`;
-          mark.style.width = `${Math.abs(rect[2] - rect[0])}px`; mark.style.height = `${Math.abs(rect[3] - rect[1])}px`;
+          const width = Math.abs(rect[2] - rect[0]), height = Math.abs(rect[3] - rect[1]);
+          if (scaled) {
+            mark.style.left = `${(left / vw) * 100}%`; mark.style.top = `${(top / vh) * 100}%`;
+            mark.style.width = `${(width / vw) * 100}%`; mark.style.height = `${(height / vh) * 100}%`;
+          } else {
+            mark.style.left = `${left}px`; mark.style.top = `${top}px`;
+            mark.style.width = `${width}px`; mark.style.height = `${height}px`;
+          }
           overlay.append(mark);
         }
         page.div.append(overlay); this.overlays.push(overlay);
@@ -290,7 +326,8 @@ class ReadingHighlights {
         }
         if (this.text !== data.text) return [];
         if (!data.sync) return data.targets;
-        const marks = data.mark && data.detail === 'word' ? [] : [{...data.sync.range, cls:'note-reader-mobile-sentence'}];
+        const marks = data.mark && data.detail === 'word' ? [] :
+          data.sync.ranges.map(r => ({...r, cls:'note-reader-mobile-sentence'}));
         if (data.mark) marks.push({...data.mark, cls:'note-reader-mobile-word'});
         return marks;
       }

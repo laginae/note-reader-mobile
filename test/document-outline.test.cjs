@@ -48,4 +48,6 @@ test('HTML headings preserve hierarchy, entities, IDs and duplicate section offs
   assert.equal(data.entries[0].id, 'a');
   assert.match(sectionText(data, 2, false), /^Same\n+last$/);
   assert.ok(!sectionText(data, 0, false).includes('last'));
+  assert.throws(() => sectionText(data, 99, false, false), /Choose a section/);
+  assert.throws(() => sectionText(data, 99, false, true), /请选择一个章节/);
 });

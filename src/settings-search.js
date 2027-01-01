@@ -28,6 +28,7 @@ const synonyms = [
   [/公式|formula|数学|math reading/, '公式 数学 math formula latex'],
   [/表格|表头|table reading|table header/, '表格 表头 table'],
   [/自定义|custom/, '自定义 custom'],
+  [/重置|恢复默认|reset|default/, '重置 恢复默认 默认设置 reset default restore'],
 ];
 
 function installSettingsSearch(tabs, language, sections, setIcon) {

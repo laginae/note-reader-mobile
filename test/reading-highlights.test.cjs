@@ -318,3 +318,156 @@ test('PDF overlays use the nested viewer viewport, ignore pointer events via CSS
   controller.update(); assert.equal(div.children.length, 1);
   controller.dispose(); assert.equal(div.children.length, 0);
 });
+
+test('PDF passage overlays use percentage coordinates when viewport dimensions are present', () => {
+  const document = { createElement: () => ({ style: {}, children: [], setAttribute() {}, append(child) { child.parent = this; this.children.push(child); }, remove() { this.parent.children = this.parent.children.filter(c => c !== this); }, get ownerDocument() { return document; } }) };
+  const div = document.createElement(); div.isConnected = true;
+  const page = { div, viewport: { width: 400, height: 800, convertToViewportRectangle: () => [40, 200, 240, 160] } };
+  const file = { path: 'scaled.pdf', extension: 'pdf', stat: { mtime: 1 } };
+  const view = { file, viewer: { child: { pdfViewer: { getPageView: n => n === 0 ? page : null } } }, contentEl: {} };
+  const plugin = { settings: {}, getSourceLeaf: () => ({ view }), queue: { items: [{}], currentIndex: 0, status: 'playing' } };
+  const controller = new ReadingHighlights(plugin);
+  controller.begin(null, ['Scaled line.'], { file, highlightRanges: [[{ kind: 'pdf', page: 1, rect: [1, 2, 3, 4] }]] }, value => value);
+  controller.update();
+  assert.deepEqual(div.children[0].children[0].style, { left: '10%', top: '20%', width: '50%', height: '5%' });
+  controller.dispose();
+});
+
+test('MobilePdfWords redraws detached sentence overlays and unmutes fallback if page detaches', t => {
+  const { JSDOM } = require('jsdom');
+  const { MobilePdfWords } = require('../src/pdf-words');
+  const dom = new JSDOM('<main><div><div class="textLayer"><span>Hello world.</span></div></div></main>');
+  t.after(() => dom.window.close());
+  const doc = dom.window.document;
+  const page = doc.querySelector('main > div');
+  page.getBoundingClientRect = () => ({ left: 0, top: 0, width: 400, height: 600 });
+  page.querySelector('span').getBoundingClientRect = () => ({ left: 20, top: 40, width: 120, height: 14 });
+  dom.window.Range.prototype.getClientRects = function () {
+    return [{ left: 20 + this.startOffset * 10, top: 40, width: (this.endOffset - this.startOffset) * 10, height: 14 }];
+  };
+  const viewer = { getPageView: () => ({ div: page, viewport: { width: 400, height: 600, convertToViewportRectangle: r => r } }) };
+  const overlay = doc.createElement('div');
+  page.append(overlay);
+  const targets = mapSpeechBlocks([{ speech: 'Helloworld.', target: { page: 1, kind: 'pdf', rect: [20, 40, 140, 54], literalLength: 11 } }], ['Hello world.'])[0];
+  const words = new MobilePdfWords(viewer, targets, 'Hello world.');
+  const cue = { sentence: { start: 0, end: 12 }, word: { start: 0, end: 5 } };
+  words.draw(cue, 'dual', [overlay]);
+  const initialSentence = page.querySelector('.cozycat-pdf-sentence');
+  assert.ok(initialSentence?.isConnected);
+  assert.equal(overlay.classList.contains('cozycat-pdf-muted'), true);
+
+  // Detaching the sentence mark must redraw it on the next draw for the SAME sentence.
+  initialSentence.remove();
+  assert.equal(page.querySelector('.cozycat-pdf-sentence'), null);
+  words.draw(cue, 'dual', [overlay]);
+  const redrawn = page.querySelector('.cozycat-pdf-sentence');
+  assert.ok(redrawn?.isConnected);
+  assert.equal(overlay.classList.contains('cozycat-pdf-muted'), true);
+
+  // Detaching the page itself clears sentence marks and unmutes the fallback overlay.
+  page.remove();
+  words.draw(cue, 'dual', [overlay]);
+  assert.equal(words.sentence.marks.length, 0);
+  assert.equal(overlay.classList.contains('cozycat-pdf-muted'), false);
+});
+
+test('Reading View repeated sentences inside one paragraph highlight both occurrences via knownStart', t => {
+  const { JSDOM } = require('jsdom');
+  const text = 'Repeat this. Repeat this.';
+  const dom = new JSDOM(`<section>${text}</section>`);
+  t.after(() => dom.window.close());
+  const win = dom.window;
+  win.CSS.highlights = new Map();
+  win.Highlight = class extends Set {};
+  const sectionEl = win.document.querySelector('section');
+  const file = { path: 'repeat.md', extension: 'md', stat: { mtime: 1 } };
+  const view = {
+    file, getMode: () => 'preview', editor: { getValue: () => text }, contentEl: win.document.body,
+    previewMode: { renderer: { sections: [{ start: { offset: 0 }, end: { offset: text.length }, el: sectionEl }] } },
+  };
+  const plugin = {
+    settings: { readingHighlight: true, highlightDetail: 'dual', stripMarkdown: true },
+    getSourceLeaf: () => ({ view }), prepareText: clean,
+    queue: { items: [{ text }], currentIndex: 0, status: 'playing' },
+  };
+  const controller = new ReadingHighlights(plugin);
+  t.after(() => controller.dispose());
+  controller.begin(text, [text], { file, sourceText: text, sourceOffset: 0 }, clean);
+  const ranges = name => [...(win.CSS.highlights.get(name) || [])].map(r => [r.startOffset, r.endOffset, String(r)]);
+
+  controller.showBoundary({ sentence: { start: 0, end: 12 }, word: { start: 0, end: 6 } });
+  assert.deepEqual(ranges('cozycat-sentence'), [[0, 12, 'Repeat this.']]);
+  assert.deepEqual(ranges('cozycat-word'), [[0, 6, 'Repeat']]);
+
+  controller.showBoundary({ sentence: { start: 13, end: 25 }, word: { start: 20, end: 24 } });
+  assert.deepEqual(ranges('cozycat-sentence'), [[13, 25, 'Repeat this.']]);
+  assert.deepEqual(ranges('cozycat-word'), [[20, 24, 'this']]);
+
+  // The editor knows the exact selection even if the preview has two matches.
+  for (const at of [0,13]) {
+    const raw = text.slice(at,at+12);
+    plugin.queue.items[0].text = raw;
+    controller.begin(raw,[raw],{file,sourceText:text,sourceOffset:at},clean);
+    controller.showBoundary({sentence:{start:0,end:12},word:{start:7,end:11}});
+    assert.deepEqual(ranges('cozycat-word'),[[at+7,at+11,'this']]);
+  }
+  for (const stripMarkdown of [true,false]) {
+    const raw = 'Repeat this. %% demo %% Repeat this.';
+    const spoken = 'Repeat this. Repeat this.';
+    plugin.settings.stripMarkdown=stripMarkdown;
+    plugin.queue.items[0].text=spoken;
+    view.editor.getValue=()=>raw;
+    view.previewMode.renderer.sections[0].end.offset=raw.length;
+    controller.begin(raw,[spoken],{file,sourceText:raw,sourceOffset:0},stripMarkdown?clean:s=>s.trim());
+    controller.showBoundary({sentence:{start:13,end:25},word:{start:20,end:24}});
+    assert.deepEqual(ranges('cozycat-word'),[[20,24,'this']]);
+    assert.equal(controller.current().mark.from,raw.lastIndexOf('this'));
+  }
+});
+
+test('highlight-source keeps ordered alignment with stripMarkdown:false, HR-first, BOM YAML, inline code/math, and partial comment selections', () => {
+  const { maskMarkdownRange } = require('@laginae/note-reader-core/markdown-syntax');
+  const rawClean = value => String(value || '').replace(/\r\n?/g, '\n').trim();
+
+  // 1. stripMarkdown: false with YAML + %% + <!-- comments stays ordered for repeated paragraphs.
+  const withHidden = '---\ntitle: Secret\n---\nSame line.\n\n%% hidden %%\n\n<!-- hidden -->\n\nSame line.';
+  const chunks = splitTextForSpeechChunks(rawClean(maskMarkdownRange(withHidden, withHidden, 0, { preserveCode: true })), [15]);
+  const src = markdownHighlightSource(withHidden, chunks, rawClean, { sourceText: withHidden, sourceOffset: 0, preserveCode: true });
+  assert.equal(src.ranges[0][0].from, withHidden.indexOf('Same line.'));
+  assert.equal(src.ranges.at(-1)[0].from, withHidden.lastIndexOf('Same line.'));
+
+  // 2. Horizontal-rule-first note does NOT collapse into 1 frontmatter block.
+  const hrFirst = '---\n\nPara 1.\n\nPara 2.';
+  const hrBlocks = markdownBlocks(hrFirst);
+  assert.equal(hrBlocks.length, 3);
+  assert.equal(hrBlocks[1].text.trim(), 'Para 1.');
+  assert.equal(hrBlocks[2].text.trim(), 'Para 2.');
+
+  // 3. BOM + trailing whitespace + no blank line after closing --- flushes YAML cleanly.
+  const bomYaml = '\uFEFF---  \r\nauthor: A\r\n---  \r\nFirst para.\r\n\r\nSecond para.';
+  const yamlBlocks = markdownBlocks(bomYaml);
+  assert.equal(yamlBlocks.length, 3);
+  assert.match(yamlBlocks[0].text, /author: A/);
+  assert.equal(yamlBlocks[1].text.trim(), 'First para.');
+
+  // 4. Inline code (`<!--`, `%%`) and math ($50\%\%$, $x %% y$) never trigger comment swallowing.
+  const codeAndMath = 'Code `<!--` and `%%` stay visible.\n\nMath $50\\%\\%$ and $x %% y$ stay visible.\n\nFinal para.';
+  const cmBlocks = markdownBlocks(codeAndMath);
+  assert.equal(cmBlocks.length, 3);
+  assert.equal(cmBlocks[2].text, 'Final para.');
+
+  // 5. Partial selection starting inside a comment maps cleanly to visible text only.
+  const commentNote = 'Intro.\n\n%% secret\nhidden %% Visible end.';
+  const partStart = commentNote.indexOf('hidden %%');
+  const partRaw = commentNote.slice(partStart);
+  const partChunks = [clean(maskMarkdownRange(partRaw, commentNote, partStart, { preserveCode: false }))];
+  const partSource = markdownHighlightSource(partRaw, partChunks, clean, { sourceText: commentNote, sourceOffset: partStart, preserveCode: false });
+  assert.equal(partSource.ranges[0][0].from, commentNote.indexOf('Visible end.'));
+  assert.equal(commentNote.slice(partSource.ranges[0][0].from, partSource.ranges[0][0].to), 'Visible end.');
+
+  // 6. Mid-block rendered selection narrows target range cleanly.
+  const midDoc = 'Intro sentence. Read **second sentence** now.';
+  const midSource = markdownHighlightSource('Read second sentence now.', ['Read second sentence now.'], clean, { sourceText: midDoc, preserveCode: false });
+  assert.ok(midSource);
+  assert.equal(midDoc.slice(midSource.ranges[0][0].from, midSource.ranges[0][0].to), 'Read **second sentence** now.');
+});

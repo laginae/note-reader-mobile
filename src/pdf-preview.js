@@ -12,6 +12,7 @@ async function readPreview(p,request,loadPdfJs,mathSettings,stale) {
   const pages=await extractPdfPages(p.app,file,{
     startPageNumber:page,endPageNumber:selection?.endPageNumber || page,
     loadPdfJs,skipHeaders:!selection && settings.pdfSkipHeaders,mathSettings,
+    chinese: settings.settingsLanguage === 'chinese',
     isCancelled:stale, strictRange:true,
   });
   if (stale()) return null;

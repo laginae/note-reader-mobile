@@ -27,9 +27,9 @@ function htmlOutline(source, options = {}) {
   const result = parseHtmlSource(source, options);
   return { kind: 'html', source: 'headings', text: result.text, entries: result.headings };
 }
-function sectionText(data, index, remaining) {
+function sectionText(data, index, remaining, chinese = false) {
   const start = data.entries[index];
-  if (!start) throw new Error('Choose a section.');
+  if (!start) throw new Error(chinese ? '请选择一个章节。' : 'Choose a section.');
   const end = remaining ? null : data.entries.slice(index + 1).find((entry) => entry.level <= start.level);
   return data.text.slice(start.offset, end?.offset ?? data.text.length);
 }

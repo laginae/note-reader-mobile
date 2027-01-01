@@ -378,7 +378,7 @@
   display: block;
   width: 100%;
   min-width: 0;
-  min-height: 28px;
+  min-height: 44px;
 }
 @container note-reader-mobile-pane (max-width: 379px) {
   .note-reader-mobile-dock-timeline { display: flex; gap: 8px; align-items: center; }
@@ -530,7 +530,7 @@
 .cozy-mobile-seek::after { content: "5"; position: absolute; font-size: 10px; font-weight: 600; line-height: 1; margin-top: 2px; }
 .note-reader-mobile-section.cozy-mobile-seek-line { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 10px; align-items: center; }
 .cozy-mobile-seek-line .note-reader-mobile-section-label { grid-column: 2; grid-row: 1; margin: 0; font-variant-numeric: tabular-nums; }
-.cozy-mobile-actions > summary { font-size: var(--font-ui-small); color: var(--text-muted); padding-block: 12px; cursor: pointer; }
+.cozy-mobile-actions > summary { font-size: var(--font-ui-small); color: var(--text-muted); min-height: 44px; box-sizing: border-box; padding-block: 11px; line-height: 22px; cursor: pointer; }
 .cozy-mobile-actions.is-idle > summary { display: none; }
 .note-reader-mobile-root .cozy-volume-line { min-height: 44px; }
 .note-reader-mobile-root .cozy-volume-line svg { width: 18px; height: 18px; }
@@ -764,7 +764,8 @@ input[type="range"].note-reader-mobile-range::-webkit-slider-thumb {
 .note-reader-mobile-settings .cozy-settings-search > span { height: 44px; }
 .note-reader-mobile-settings .cozy-setting-results button { min-height: 44px; }
 .note-reader-mobile-settings-panel .setting-item-control { flex-wrap: wrap; max-width: 100%; }
-.note-reader-mobile-settings-panel .setting-item-control :is(select, input[type="text"]) { min-height: 44px; }
+.note-reader-mobile-settings-panel .setting-item-control :is(select, input[type="text"], button) { min-height: 44px; }
+.note-reader-mobile-settings-panel .setting-item-control input[aria-invalid="true"] { border-color: var(--text-error); }
 .note-reader-mobile-settings-panel > .setting-item:first-child,
 .note-reader-mobile-settings-panel > .reader-setup-details:first-child {
   border-top: 0;
@@ -772,14 +773,15 @@ input[type="range"].note-reader-mobile-range::-webkit-slider-thumb {
 .note-reader-mobile-settings-panel > .reader-setup-details:first-child {
   margin-top: 0;
 }
-.reader-setup-details > summary { cursor: pointer; padding-block: 12px; font-weight: 500; }
+.reader-setup-details > summary { cursor: pointer; min-height: 44px; box-sizing: border-box; padding-block: 11px; line-height: 22px; font-weight: 500; }
 .reader-setup-preview { margin-block: 16px; padding-block: 12px; border-top: 1px solid var(--background-modifier-border); }
 .reader-setup-sample { color: var(--text-muted); line-height: 1.5; overflow-wrap: anywhere; }
 .reader-setup-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .reader-setup-actions button { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; }
 .reader-setup-actions svg { width: 16px; height: 16px; }
 .reader-setup-preview p:empty { display: none; }
-@media (max-width: 600px) {
+body.is-mobile .reader-setup-actions button { min-height: 44px; }
+@media (pointer: coarse), (max-width: 600px) {
   .reader-setup-actions button { min-height: 44px; }
 }
 .cozy-ocr-modal { width: min(720px, 94vw); }
@@ -869,8 +871,15 @@ input.cozy-rule-editor[type="text"] { width: 100%; min-width: 0; }
 .note-reader-mobile-settings-panel .setting-item-control :is(select, input[type="text"]) {
   width: 210px; min-width: 0; max-width: 100%;
 }
+.note-reader-mobile-settings details > summary {
+  min-height: 44px;
+  box-sizing: border-box;
+  padding-block: 11px;
+  line-height: 22px;
+  cursor: pointer;
+}
 .note-reader-mobile-settings-panel :is(.reader-setup-details, .reader-speech-options, .cozy-mini-settings-advanced, .cozy-floating-settings) > summary {
-  font-size: var(--font-ui-small); font-weight: 500; padding-block: 10px; cursor: pointer;
+  font-size: var(--font-ui-small); font-weight: 500; min-height: 44px; box-sizing: border-box; padding-block: 11px; line-height: 22px; cursor: pointer;
 }
 .cozy-reader-settings-heading + .setting-item { border-top: 0; }
 @container cozy-settings (max-width: 454px) {
@@ -1165,6 +1174,7 @@ body.is-mobile .cozy-mini-panel { font-size: var(--font-ui-small, 14px); }
 body.is-mobile .cozy-mini-panel .clickable-icon, body.is-mobile .cozy-mini-launcher { min-width: 44px; min-height: 44px; }
 body.is-mobile .cozy-mini-row > .clickable-icon:first-child { flex-basis: 44px; width: 44px; }
 body.is-mobile .cozy-mini-panel .clickable-icon svg { width: 18px; height: 18px; }
+body.is-mobile .cozy-mini-panel input, body.is-mobile .cozy-mini-panel select { min-height: 44px; font-size: 16px; }
 .cozy-mini-panel.is-touch-controls .clickable-icon { min-width: 44px; min-height: 44px; }
 @media (pointer: coarse), (max-width: 600px) {
   .cozy-mini-panel { width: var(--cozy-mini-width, 340px); padding: 8px; padding-bottom: max(8px, env(safe-area-inset-bottom, 0px)); font-size: var(--font-ui-small, 14px); }
@@ -1172,7 +1182,7 @@ body.is-mobile .cozy-mini-panel .clickable-icon svg { width: 18px; height: 18px;
   .cozy-mini-row > .clickable-icon:first-child { flex-basis: 44px; width: 44px; }
   .cozy-mini-panel .clickable-icon svg { width: 18px; height: 18px; }
   .cozy-mini-row .cozy-mini-title { min-width: 0; }
-  .cozy-mini-panel input, .cozy-mini-panel select { min-height: 40px; font-size: 16px; }
+  .cozy-mini-panel input, .cozy-mini-panel select { min-height: 44px; font-size: 16px; }
 }
 
 /* Keep hidden controls out of flex and grid layouts, including touch and narrow layouts. */

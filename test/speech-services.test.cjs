@@ -171,3 +171,17 @@ test('custom transport forbids redirects and cookies and aborts oversized bodies
   assert.equal(options.redirect,'error'); assert.equal(options.credentials,'omit'); assert.equal(options.cache,'no-store');
   await assert.rejects(guardedFetch({url:'https://example.com/speech'},async()=>new Response(mp3(),{headers:{'content-length':String(21*1024*1024)}})),/too large/);
 });
+
+test('speech service errors localize to Chinese when settingsLanguage is chinese', async () => {
+  assert.match(createHttpError(401, 'OpenRouter TTS', true).message, /拒绝了凭据.*401/);
+  assert.match(createHttpError(402, 'OpenRouter TTS', true).message, /余额或额度不足.*402/);
+  assert.match(createHttpError(429, 'OpenRouter TTS', true).message, /速率或额度限制.*429/);
+  const zhSettings = normalizeSettings({ settingsLanguage: 'chinese', speechEngine: 'openrouter', openRouterConsent: false });
+  await assert.rejects(synthesizeOnlineChunk('测试。', zhSettings, app), /允许 OpenRouter 在线处理/);
+  const missingSecret = normalizeSettings({ settingsLanguage: 'chinese', speechEngine: 'azure', azureConsent: true, azureSecretName: '' });
+  await assert.rejects(synthesizeOnlineChunk('测试。', missingSecret, app), /选择或创建 Obsidian 秘密/);
+  await assert.rejects(
+    guardedFetch({ url: 'https://example.com/speech', chinese: true }, async () => new Response(mp3(), { headers: { 'content-length': String(21 * 1024 * 1024) } })),
+    /响应内容过大/
+  );
+});

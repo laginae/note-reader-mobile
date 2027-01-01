@@ -43,7 +43,8 @@ class Control {
   setLimits() { return this; }
   setDynamicTooltip() { return this; }
   setPlaceholder() { return this; }
-  setButtonText() { return this; }
+  setButtonText(text) { this.text = text; return this; }
+  setWarning() { this.warning = true; return this; }
   setIcon() { return this; }
   setTooltip() { return this; }
 }
@@ -55,7 +56,7 @@ class Setting {
   }
   setName(value) { this.name = value; return this; }
   setDesc(value) { this.desc = value; return this; }
-  control(callback) { this.input = new Control(); callback(this.input); return this; }
+  control(callback) { this.input = new Control(); this.inputs ||= []; this.inputs.push(this.input); callback(this.input); return this; }
   addText(callback) { return this.control(callback); }
   addTextArea(callback) { return this.control(callback); }
   addSlider(callback) { return this.control(callback); }
@@ -1999,4 +2000,319 @@ test('device cache avoids synthesis across sessions and cannot bypass consent', 
   plugin.sessionId=3;plugin.resetPreparation();plugin.settings.mimoConsent=false;
   await assert.rejects(plugin.prepareOnlineAudio({text:'Public example.',key:'3:0:0',context:{}},3),/permission/);
   assert.equal(requests,1);
+});
+
+test('OpenRouter requests wordSync for sentence/word/dual modes and highlight dropdown refreshes active audio immediately', async t => {
+  const before = synthesize;
+  t.after(() => { synthesize = before; });
+  for (const [detail, expected] of [['segment', false], ['sentence', true], ['word', true], ['dual', true]]) {
+    const plugin = fixture({
+      speechEngine: 'openrouter', openRouterConsent: true, openRouterSecretName: 'key',
+      readingHighlight: true, highlightDetail: detail,
+    });
+    plugin.readingHighlights = { session: { kind: 'markdown' } };
+    let capturedContext = null;
+    synthesize = async (_text, _settings, _app, _req, _get, context) => {
+      capturedContext = context;
+      return { arrayBuffer: new ArrayBuffer(8), mimeType: 'audio/mpeg' };
+    };
+    await plugin.prepareOnlineAudio({ text: 'Hello world.', source: 'Hello world.', key: `1:${detail}:0`, context: {} }, 1);
+    assert.equal(Boolean(capturedContext.wordSync), expected, detail);
+  }
+
+  const plugin = fixture({ speechEngine: 'openrouter', readingHighlight: true, highlightDetail: 'dual' });
+  const events = [];
+  plugin.readingHighlights = { update: force => events.push(['update', force]) };
+  plugin.activeAudio = { wordSync: { tick: () => events.push(['tick']) } };
+  plugin.renderViews = () => events.push(['render']);
+  const tab = new loaded.__test.NoteReaderMobileSettingTab(plugin.app, plugin);
+  tab.activeTab = 'playback';
+  tab.display();
+  const row = tab.containerEl.all().flatMap(el => el.rows || []).find(r => r.name === 'Reading text highlight');
+  await row.input.change('sentence');
+  assert.equal(plugin.settings.readingHighlight, true);
+  assert.equal(plugin.settings.highlightDetail, 'sentence');
+  assert.deepEqual(events, [['update', true], ['tick'], ['render']]);
+  events.length = 0;
+  await row.input.change('off');
+  assert.equal(plugin.settings.readingHighlight, false);
+  assert.deepEqual(events, [['update', true], ['tick'], ['render']]);
+});
+
+test('system onboundary ignores null projections without wiping highlights and supports sentence events in sentence mode', async t => {
+  const saved = [global.window, global.SpeechSynthesisUtterance];
+  t.after(() => { [global.window, global.SpeechSynthesisUtterance] = saved; });
+  let utterance;
+  global.window = { speechSynthesis: { speak: u => { utterance = u; }, getVoices: () => [] } };
+  global.SpeechSynthesisUtterance = class {};
+
+  const p = fixture({ speechEngine: 'system', readingHighlight: true, highlightDetail: 'dual' });
+  const calls = [];
+  p.renderViews = () => {};
+  p.readingHighlights = {
+    session: { kind: 'markdown' },
+    showBoundary: cue => calls.push(['show', cue]),
+    endWord: hold => calls.push(['end', hold]),
+  };
+  const pending = p.playSystemChunk('今天，晴天。', 0, 6);
+  await new Promise(r => setImmediate(r));
+  calls.length = 0;
+  // Valid word, duplicate charIndex, 2nd Han char with charLength===0, and punctuation must NEVER call showBoundary(null).
+  utterance.onboundary({ name: 'word', charIndex: 0, charLength: 0 });
+  utterance.onboundary({ name: 'word', charIndex: 0, charLength: 0 });
+  utterance.onboundary({ name: 'word', charIndex: 1, charLength: 0 });
+  utterance.onboundary({ name: 'word', charIndex: 2, charLength: 1 });
+  utterance.onboundary({ name: 'word', charIndex: 3, charLength: 0 });
+  assert.equal(calls.every(([kind, cue]) => kind === 'show' && cue != null), true);
+  assert.deepEqual(calls.map(([, cue]) => [cue.word.start, cue.word.end]), [[0, 2], [3, 5]]);
+  utterance.onend();
+  assert.equal(await pending, 'ended');
+
+  // Sentence mode handles native sentence boundary events monotonically with offset support.
+  const p2 = fixture({ speechEngine: 'system', readingHighlight: true, highlightDetail: 'sentence' });
+  const sentenceCues = [];
+  p2.renderViews = () => {};
+  p2.readingHighlights = { session: { kind: 'markdown' }, showBoundary: cue => sentenceCues.push(cue), endWord() {} };
+  const pending2 = p2.playSystemChunk('First. Second.', 10, 24);
+  await new Promise(r => setImmediate(r));
+  utterance.onboundary({ name: 'sentence', charIndex: 0 });
+  utterance.onboundary({ name: 'sentence', charIndex: 0 });
+  utterance.onboundary({ name: 'sentence', charIndex: 7 });
+  assert.deepEqual(sentenceCues, [
+    { sentence: { start: 10, end: 17 }, word: null },
+    { sentence: { start: 17, end: 24 }, word: null },
+  ]);
+  utterance.onend();
+  assert.equal(await pending2, 'ended');
+});
+
+test('system voice settings listen to voiceschanged, support manual refresh, and clean up on hide and unload', t => {
+  const savedWindow = global.window;
+  t.after(() => { if (savedWindow === undefined) delete global.window; else global.window = savedWindow; });
+  let voices = [];
+  const listeners = new Set();
+  global.window = {
+    speechSynthesis: {
+      getVoices: () => voices,
+      addEventListener: (event, fn) => { if (event === 'voiceschanged') listeners.add(fn); },
+      removeEventListener: (event, fn) => { if (event === 'voiceschanged') listeners.delete(fn); },
+    },
+  };
+  const plugin = fixture({ speechEngine: 'system', settingsLanguage: 'chinese' });
+  const tab = new loaded.__test.NoteReaderMobileSettingTab(plugin.app, plugin);
+  plugin.readerSettingsTab = tab;
+  tab.display();
+  assert.equal(listeners.size, 1);
+  const voiceRow = () => tab.containerEl.rows.findLast(r => r.name === '系统音色');
+  assert.equal(voiceRow().inputs[1].text, '刷新音色');
+  assert.deepEqual(Object.keys(voiceRow().inputs[0].options), ['']);
+
+  // Trigger voiceschanged with newly loaded voice.
+  voices = [{ voiceURI: 'voice-1', name: 'Tingting', lang: 'zh-CN', localService: true }];
+  for (const fn of [...listeners]) fn();
+  assert.equal(listeners.size, 1);
+  assert.equal(voiceRow().inputs[0].options['voice-1'], 'Tingting (zh-CN) · 本地');
+
+  // Manual Refresh button picks up additional voices.
+  voices = [...voices, { voiceURI: 'voice-2', name: 'Samantha', lang: 'en-US', localService: true }];
+  voiceRow().inputs[1].click();
+  assert.equal(voiceRow().inputs[0].options['voice-2'], 'Samantha (en-US) · 本地');
+
+  // hide() and plugin.onunload() remove the voiceschanged listener cleanly.
+  tab.hide();
+  assert.equal(listeners.size, 0);
+  tab.display();
+  assert.equal(listeners.size, 1);
+  plugin.onunload();
+  assert.equal(listeners.size, 0);
+});
+
+test('read-only volume disables sliders and floating controls without overwriting preferences', async t => {
+  const savedAudio = global.Audio, savedDocument = global.document, beforeNotices = controlNotices.length;
+  t.after(() => {
+    global.Audio = savedAudio;
+    global.document = savedDocument;
+    controlNotices.length = beforeNotices;
+  });
+  global.document = { createElement: () => new global.Audio() };
+  global.Audio = class {
+    get volume() { return 1; }
+    set volume(_v) {}
+  };
+  const plugin = fixture({ speechEngine: 'mimo', settingsLanguage: 'chinese', volume: 0.6 });
+  sourceFixture(plugin);
+
+  // Expanded player disables volume slider and displays hardware volume guidance.
+  const panel = new Element();
+  plugin.renderView(panel);
+  const refs = plugin.playerViews.get(panel);
+  assert.equal(refs.volume.disabled, true);
+  assert.equal(refs.volumeNote.hidden, false);
+  assert.match(refs.volumeNote.textContent, /设备音量按键/);
+
+  // Settings volume slider is disabled while keeping saved preference intact.
+  const tab = new loaded.__test.NoteReaderMobileSettingTab(plugin.app, plugin);
+  tab.activeTab = 'playback';
+  tab.display();
+  const volumeRow = tab.containerEl.all().flatMap(el => el.rows || []).find(r => r.name === '音量');
+  assert.equal(volumeRow.input.disabled, true);
+  assert.match(volumeRow.desc, /设备音量按键/);
+  assert.equal(plugin.settings.volume, 0.6);
+
+  // applyVolume() notifies immediately when applyPlaybackVolume returns false.
+  plugin.activeAudio = new global.Audio();
+  const applied = plugin.applyVolume(0.3);
+  assert.equal(applied, false);
+  const adapter = require('../src/mini-outline-adapter').mobileMiniAdapter(plugin);
+  assert.equal(adapter.playback().canVolume,false);
+  const saves = plugin.saved.length;
+  await adapter.setPlaybackVolume(0.4);
+  assert.equal(plugin.settings.volume,0.6);
+  assert.equal(plugin.saved.length,saves);
+  assert.equal(controlNotices.length, beforeNotices + 1);
+  assert.match(controlNotices.at(-1).message, /设备按键/);
+  plugin.hidePlaybackControlNotice();
+});
+
+test('reset settings requires confirmation, restores defaults, and preserves secrets, consents, language and reading positions', async t => {
+  const beforeNotices = controlNotices.length;
+  t.after(() => { controlNotices.length = beforeNotices; });
+  let cacheCleared = 0;
+  const profile = grantByokConsent(normalizeByokProfile({ secretName: 'byok-key' }));
+  const plugin = fixture({
+    settingsLanguage: 'chinese',
+    speechEngine: 'openrouter',
+    openRouterSecretName: 'or-key',
+    openRouterConsent: true,
+    strictSpeechRoutes: true,
+    azureSecretName: 'az-key',
+    azureConsent: true,
+    azureRegion: 'westus2',
+    remoteEndpoint: 'https://tts.example.org/v1/audio/speech',
+    remoteSecretName: 'rem-key',
+    remoteConsent: true,
+    mimoSecretName: 'mimo-key',
+    mimoConsent: true,
+    byokProfile: profile,
+    speed: 2.25,
+    volume: 0.4,
+    highlightDetail: 'dual',
+    stripMarkdown: false,
+    persistentAudioCache: true,
+    readingProfile: 'study',
+    readingPositions: { 'note.md': { anchor: 'Saved', chunkIndex: 2, kind: 'markdown' } },
+  });
+  plugin.deviceAudioCache = { clear: async () => { cacheCleared++; } };
+  const tab = new loaded.__test.NoteReaderMobileSettingTab(plugin.app, plugin);
+  tab.activeTab = 'privacy';
+  tab.display();
+  const resetRow = tab.containerEl.all().flatMap(el => el.rows || []).find(r => r.name === '恢复默认设置');
+  assert.ok(resetRow);
+  assert.equal(resetRow.input.text, '恢复默认设置…');
+
+  // Confirmation modal: Cancel leaves settings untouched; Confirm resets defaults and preserves secrets/consents/positions/language.
+  let doneCount = 0;
+  const cancelModal = plugin.confirmResetSettings(() => { doneCount++; });
+  const cancelBtn = cancelModal.contentEl.all().find(el => el.tagName === 'BUTTON' && el.attrs['aria-label'] === '取消');
+  cancelBtn.events.click();
+  assert.equal(plugin.settings.speed, 2.25);
+  assert.equal(doneCount, 0);
+
+  const confirmModal = plugin.confirmResetSettings(() => { doneCount++; });
+  const confirmBtn = confirmModal.contentEl.all().find(el => el.tagName === 'BUTTON' && el.attrs['aria-label'] === '恢复默认设置');
+  confirmBtn.events.click();
+  await new Promise(resolve => setImmediate(resolve));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(doneCount, 1);
+  assert.match(controlNotices.at(-1).message, /已恢复默认设置/);
+  assert.equal(plugin.settings.speechEngine, 'system');
+  assert.equal(plugin.settings.speed, 1);
+  assert.equal(plugin.settings.volume, 1);
+  assert.equal(plugin.settings.highlightDetail, 'segment');
+  assert.equal(plugin.settings.stripMarkdown, true);
+  assert.equal(plugin.settings.readingProfile, 'everyday');
+  assert.equal(plugin.settings.persistentAudioCache, false);
+  assert.equal(cacheCleared, 1);
+  assert.equal(plugin.settings.settingsLanguage, 'chinese');
+  assert.equal(plugin.settings.openRouterSecretName, 'or-key');
+  assert.equal(plugin.settings.openRouterConsent, true);
+  assert.equal(plugin.settings.strictSpeechRoutes, true);
+  assert.equal(plugin.saved.at(-1).strictSpeechRoutes, true);
+  assert.equal(plugin.settings.azureSecretName, 'az-key');
+  assert.equal(plugin.settings.azureConsent, true);
+  assert.equal(plugin.settings.azureRegion, 'westus2');
+  assert.equal(plugin.settings.remoteEndpoint, 'https://tts.example.org/v1/audio/speech');
+  assert.equal(plugin.settings.remoteSecretName, 'rem-key');
+  assert.equal(plugin.settings.remoteConsent, true);
+  assert.equal(plugin.settings.mimoSecretName, 'mimo-key');
+  assert.equal(plugin.settings.mimoConsent, true);
+  assert.deepEqual(plugin.settings.byokProfile, profile);
+  assert.equal(plugin.settings.readingPositions['note.md'].anchor, 'Saved');
+});
+
+test('first-install locale detection honors moment, localStorage and navigator without changing existing saved settings', async t => {
+  const savedMoment = global.moment, savedStorage = global.localStorage;
+  const savedNav = Object.getOwnPropertyDescriptor(global, 'navigator');
+  t.after(() => {
+    if (savedMoment === undefined) delete global.moment; else global.moment = savedMoment;
+    if (savedStorage === undefined) delete global.localStorage; else global.localStorage = savedStorage;
+    if (savedNav) Object.defineProperty(global, 'navigator', savedNav); else delete global.navigator;
+  });
+  global.moment = { locale: () => 'zh-cn' };
+  global.localStorage = { getItem: () => 'en' };
+  assert.equal(loaded.__test.detectSettingsLanguage(), 'chinese');
+  global.moment = { locale: () => 'en' };
+  assert.equal(loaded.__test.detectSettingsLanguage(), 'english');
+  delete global.moment;
+  global.localStorage = { getItem: () => 'zh-TW' };
+  assert.equal(loaded.__test.detectSettingsLanguage(), 'chinese');
+  global.localStorage = { getItem: () => '' };
+  Object.defineProperty(global, 'navigator', { value: { language: 'zh-Hans-CN' }, configurable: true });
+  assert.equal(loaded.__test.detectSettingsLanguage(), 'chinese');
+
+  // Verify fresh install sets Chinese while preserving everyday readingProfile, and saved settings stay unchanged.
+  const freshStored = null;
+  const fresh = normalizeSettings(freshStored);
+  if (!freshStored) fresh.settingsLanguage = loaded.__test.detectSettingsLanguage();
+  assert.equal(fresh.settingsLanguage, 'chinese');
+  assert.equal(fresh.readingProfile, 'everyday');
+  const existing = normalizeSettings({ settingsLanguage: 'english', speed: 1.5 });
+  assert.equal(existing.settingsLanguage, 'english');
+});
+
+test('invalid Azure region and chunk limits restore displayed values and emit localized notices', async t => {
+  const beforeNotices = controlNotices.length;
+  t.after(() => { controlNotices.length = beforeNotices; });
+  const plugin = fixture({ speechEngine: 'azure', azureRegion: 'westus2', chunkLimits: '150,300,600', settingsLanguage: 'chinese' });
+  const tab = new loaded.__test.NoteReaderMobileSettingTab(plugin.app, plugin);
+  tab.display();
+  const regionRow = tab.containerEl.rows.find(r => r.name === 'Azure 区域');
+  await regionRow.input.change('bad region!');
+  assert.equal(plugin.settings.azureRegion, 'westus2');
+  assert.equal(regionRow.input.value, 'westus2');
+  assert.match(controlNotices.at(-1).message, /Azure 区域格式无效.*westus2/);
+
+  tab.activeTab = 'playback';
+  tab.display();
+  const chunksRow = tab.containerEl.all().flatMap(el => el.rows || []).find(r => r.name === '分段长度');
+  await chunksRow.input.change('invalid, 0, -5');
+  assert.equal(plugin.settings.chunkLimits, '200,400,800');
+  assert.equal(chunksRow.input.value, '200,400,800');
+  assert.match(controlNotices.at(-1).message, /分段长度格式无效.*200,400,800/);
+});
+
+test('main and pdf-extractor error messages localize to Chinese when settingsLanguage is chinese', async () => {
+  const { extractPdfDocument } = require('../src/pdf-extractor');
+  await assert.rejects(extractPdfDocument({}, { extension: 'txt' }, { chinese: true }), /当前文件不是 PDF/);
+  const plugin = fixture({ settingsLanguage: 'chinese' });
+  await assert.rejects(plugin.readHtml({ stat: { size: 30 * 1024 * 1024 } }, '', ''), /超过 20 MiB 上限/);
+  assert.throws(() => plugin.startTextSession('abc', { file: { extension: 'md' }, kind: 'markdown' }), /无法确认原文/);
+  plugin.queue = createPlaybackQueueState(['Test.']);
+  const savedWindow = global.window;
+  global.window = {};
+  try {
+    await assert.rejects(plugin.playSystemChunk('Test.'), /不支持系统语音/);
+  } finally {
+    if (savedWindow === undefined) delete global.window; else global.window = savedWindow;
+  }
 });

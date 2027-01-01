@@ -12,17 +12,18 @@ const PDF_MAX_PAGES = 2000;
 const PDF_MAX_TEXT_CHARS = 5_000_000;
 
 async function extractPdfDocument(app, file, options = {}) {
+  const t = (en, zh) => options.chinese ? zh : en;
   if (!file || String(file.extension || '').toLowerCase() !== 'pdf') {
-    throw new Error('The active file is not a PDF.');
+    throw new Error(t('The active file is not a PDF.', '当前文件不是 PDF。'));
   }
   if (Number(file.stat && file.stat.size) > PDF_MAX_BYTES) {
-    throw new Error('This PDF is larger than 200 MB. Split or compress it before reading.');
+    throw new Error(t('This PDF is larger than 200 MB. Split or compress it before reading.', '此 PDF 超过 200 MB，请先拆分或压缩后再朗读。'));
   }
   if (!app || !app.vault || typeof app.vault.readBinary !== 'function') {
-    throw new Error('Obsidian could not read the active PDF.');
+    throw new Error(t('Obsidian could not read the active PDF.', 'Obsidian 无法读取当前 PDF。'));
   }
   if (typeof options.loadPdfJs !== 'function') {
-    throw new Error('PDF text extraction is unavailable in this Obsidian version.');
+    throw new Error(t('PDF text extraction is unavailable in this Obsidian version.', '当前 Obsidian 版本不支持 PDF 文本提取。'));
   }
 
   const [pdfjsLib, binary] = await Promise.all([
@@ -30,7 +31,7 @@ async function extractPdfDocument(app, file, options = {}) {
     app.vault.readBinary(file),
   ]);
   if (!pdfjsLib || typeof pdfjsLib.getDocument !== 'function') {
-    throw new Error('Obsidian PDF.js did not load correctly.');
+    throw new Error(t('Obsidian PDF.js did not load correctly.', 'Obsidian PDF.js 未能正确加载。'));
   }
 
   const data = binary instanceof Uint8Array
@@ -43,14 +44,14 @@ async function extractPdfDocument(app, file, options = {}) {
     document = await loadingTask.promise;
     const totalPages = Math.max(0, Math.floor(Number(document.numPages) || 0));
     if (!totalPages) {
-      throw new Error('This PDF contains no readable pages.');
+      throw new Error(t('This PDF contains no readable pages.', '此 PDF 没有可读取的页面。'));
     }
     if (totalPages > PDF_MAX_PAGES) {
-      throw new Error(`This PDF has more than ${PDF_MAX_PAGES} pages. Split it before reading.`);
+      throw new Error(t(`This PDF has more than ${PDF_MAX_PAGES} pages. Split it before reading.`, `此 PDF 超过 ${PDF_MAX_PAGES} 页，请先拆分后再朗读。`));
     }
 
     const requestedStart = Math.floor(Number(options.startPageNumber) || 1);
-    if (options.strictRange && (requestedStart>totalPages || options.endPageNumber>totalPages)) throw new Error('Page unavailable.');
+    if (options.strictRange && (requestedStart>totalPages || options.endPageNumber>totalPages)) throw new Error(t('Page unavailable.', '页面不可用。'));
     const startPageNumber = Math.max(1, Math.min(totalPages, requestedStart));
     const endPageNumber = Math.max(startPageNumber, Math.min(totalPages, Math.floor(Number(options.endPageNumber) || totalPages)));
     const encodingContext = new Set();
@@ -147,7 +148,7 @@ async function extractPdfDocument(app, file, options = {}) {
       const page = await readLayout(pageNumber);
       textLength += page.text.length;
       if (textLength > PDF_MAX_TEXT_CHARS) {
-        throw new Error('This PDF contains more than 5,000,000 extractable characters. Split it before reading.');
+        throw new Error(t('This PDF contains more than 5,000,000 extractable characters. Split it before reading.', '此 PDF 可提取字符超过 5,000,000 个，请先拆分后再朗读。'));
       }
       pages.push(page);
       if (streaming) {
@@ -173,11 +174,11 @@ async function extractPdfDocument(app, file, options = {}) {
     }
 
     if (streaming) {
-      if (!readable) throw new Error('No extractable text was found. Try OCR. / 未提取到正文，请尝试 OCR。');
+      if (!readable) throw new Error(t('No extractable text was found. Try OCR. / 未提取到正文，请尝试 OCR。', '未提取到正文，请尝试 OCR。'));
       return { streamed:true, pages:[], bookmarks:[] };
     }
     if (!pages.some((page) => page.text.trim())) {
-      throw new Error('No extractable text was found. This PDF may be scanned or image-only; run OCR first.');
+      throw new Error(t('No extractable text was found. This PDF may be scanned or image-only; run OCR first.', '未提取到可朗读文本。此 PDF 可能是扫描件或纯图片，请先运行 OCR。'));
     }
     if (options.isCancelled?.()) return { pages: [], bookmarks: [] };
     const repeated = recurringEdges([...samples, ...pages]);

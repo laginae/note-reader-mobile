@@ -83,7 +83,8 @@ function showPractice(plugin, current, refresh, Modal, Setting) {
       'Recall repeats and pause when opening this dialog. Never auto-start or save selections.',
       '只记住次数与间隔，打开面板时可复用；不自动开启或保存选区。'))
       .addToggle(toggle=>toggle.setValue(remember).onChange(value=>{ remember=value; }));
-    const localFile = ['system-tts','local-cosyvoice'].includes(plugin.settings.speechEngine);
+    const localFile = ['system-tts','local-cosyvoice'].includes(plugin.settings.speechEngine)
+      || (plugin.settings.speechEngine === 'byok-tts' && plugin.settings.byokProfile?.provider === 'openai-local');
     const note = localFile ? t('Repeats play the prepared local audio.', '重复时复用已生成的本机音频。')
       : plugin.settings.speechEngine === 'system'
       ? t('The system voice reads each pass. This does not call an online engine in the plugin.',

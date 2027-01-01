@@ -67,3 +67,12 @@ test('PDF outline reserves safe-area space and scrolls only its list while keepi
   assert.match(rule('.note-reader-mobile-dock-header.has-pdf-outline'), /minmax\(0, 1fr\) repeat\(4, 44px\)/);
   assert.match(rule('.note-reader-mobile-outline button.note-reader-mobile-outline-row'), /min-height: 44px/);
 });
+
+test('interactive touch targets meet 44px minimum across dock slider, tablet setup actions, settings disclosures, and mini-outline fields', () => {
+  assert.match(rule('.note-reader-mobile-dock input[type="range"].note-reader-mobile-range'), /min-height: 44px/);
+  assert.match(rule('body.is-mobile .reader-setup-actions button'), /min-height: 44px/);
+  assert.match(rule('.note-reader-mobile-settings details > summary'), /min-height: 44px/);
+  assert.match(rule('.cozy-mobile-actions > summary'), /min-height: 44px/);
+  assert.match(rule('body.is-mobile .cozy-mini-panel input, body.is-mobile .cozy-mini-panel select'), /min-height: 44px/);
+  assert.doesNotMatch(css, /\.cozy-mini-panel input, \.cozy-mini-panel select \{ min-height: 40px/);
+});
