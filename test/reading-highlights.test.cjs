@@ -88,6 +88,40 @@ test('paper highlights use only verified changes and preserve duplicate prose la
   assert.deepEqual(blocks.map(b=>b.speech),['Blue','Blue']);
 });
 
+test('PDF partial selection maps inside a line, real ranges move between identical words and pause on gaps',t=>{
+  const {JSDOM}=require('jsdom');
+  const win=new JSDOM('<main><div><div class="textLayer"><span>See go go now</span></div></div></main>').window;
+  const root=win.document.querySelector('main'), page=root.firstChild;
+  page.getBoundingClientRect=()=>({left:0,top:0,width:400,height:600});
+  page.querySelector('span').getBoundingClientRect=()=>({left:30,top:60,width:150,height:14});
+  win.Range.prototype.getClientRects=function(){return [{left:30+this.startOffset*10,top:60,width:(this.endOffset-this.startOffset)*10,height:14}];};
+  const file={path:'public.pdf',extension:'pdf',stat:{mtime:3}};
+  const view={file,contentEl:root,viewer:{child:{pdfViewer:{getPageView:()=>({div:page,viewport:{convertToViewportRectangle:r=>r}})}}}};
+  const p={settings:{readingHighlight:true,highlightDetail:'dual'},queue:{items:[{text:'go go'}],currentIndex:0,status:'playing'},getSourceLeaf:()=>({view})};
+  const c=new ReadingHighlights(p);t.after(()=>{c.dispose();win.close();});
+  const ranges=mapSpeechBlocks([{speech:'Seegogonow',target:{page:1,kind:'pdf',rect:[30,60,180,74],literalLength:10}}],['go go']);
+  c.begin(null,['go go'],{file,highlightRanges:ranges},clean);
+  const sentence={start:0,end:5};
+  c.showBoundary({word:{start:0,end:2},sentence});
+  const word=root.querySelector('.cozycat-pdf-word');
+  assert.ok(word);assert.equal(parseFloat(word.style.left),17.5);
+  c.showBoundary({word:{start:3,end:5},sentence});
+  assert.equal(parseFloat(word.style.left),25);
+  c.endWord(true);assert.equal(root.querySelector('.cozycat-pdf-word'),null);
+  assert.ok(root.querySelector('.cozycat-pdf-sentence'));
+  view.file={path:'other.pdf'};c.update();
+  assert.equal(root.querySelector('.cozycat-pdf-ink'),null);
+});
+
+test('PDF viewport supports point-only PDF.js versions, rotation and unsupported viewers',()=>{
+  const {viewportRect}=require('../src/pdf-words');
+  const rect=[10,20,30,40];
+  assert.deepEqual(viewportRect({convertToViewportPoint:(x,y)=>[y,600-x]},rect),[20,590,40,570]);
+  assert.deepEqual(viewportRect({convertToViewportRectangle:r=>r},rect),rect);
+  assert.equal(viewportRect({},rect),null);
+  assert.equal(viewportRect({convertToViewportPoint:()=>[NaN,0]},rect),null);
+});
+
 function controllerFixture() {
   const text = '# Example\n\nFirst passage.\n\nSecond passage.';
   const classes = () => { const values = new Set(); return { values, add: v => values.add(v), remove: v => values.delete(v) }; };
@@ -101,6 +135,26 @@ function controllerFixture() {
   controller.begin(text, ['Example', 'First passage.', 'Second passage.'], { file, sourceText: text, sourceOffset: 0 }, clean);
   return { plugin, controller, sections, view, file };
 }
+
+test('native word events paint only verified Markdown, hold sentences between passes and clear on file switch', t => {
+  const {JSDOM}=require('jsdom');
+  const {controller:c,plugin:p,sections,view}=controllerFixture();
+  const win=new JSDOM('<section>First <b>passage</b>.</section>').window;
+  win.CSS.highlights=new Map();win.Highlight=class extends Set {};
+  sections[1].el=win.document.querySelector('section');
+  p.settings.highlightDetail='dual';p.queue.items[1].text='First passage.';
+  const word=()=>[...(win.CSS.highlights.get('cozycat-word')||[])].map(String);
+  const sentence={start:0,end:14};
+  t.after(()=>c.dispose());
+  c.showBoundary({sentence,word:{start:0,end:5}});
+  assert.deepEqual(word(),['First']);assert.equal(win.CSS.highlights.size,2);
+  c.showBoundary({sentence,word:{start:6,end:13}});
+  assert.deepEqual(word(),['passage']);
+  c.endWord(true);assert.deepEqual(word(),[]);assert.equal(win.CSS.highlights.size,1);
+  p.settings.highlightDetail='word';c.showBoundary({sentence,word:{start:0,end:5}});
+  assert.deepEqual(word(),['First']);assert.equal(win.CSS.highlights.size,1);
+  view.file={path:'new.md'};c.update();assert.equal(win.CSS.highlights.size,0);
+});
 
 test('preview highlighting follows chunk changes, remains on pause, clears on stop and can be toggled', () => {
   const { controller: c, plugin: p, sections } = controllerFixture();

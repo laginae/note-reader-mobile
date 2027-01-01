@@ -60,6 +60,7 @@ const { markdownOutline, htmlOutline, sectionText } = require('./document-outlin
 const { previewRoot, previewSelection, previewOffset } = require('./markdown-selection');
 const { locateMarkdownPreview } = require('./outline-navigation');
 const { ReadingHighlights } = require('./reading-highlights');
+const { boundaryTracker, wantsWords } = require('@laginae/note-reader-core/word-sync');
 const { pdfHighlightBlocks, mapSpeechBlocks } = require('./highlight-source');
 const { normalizeFootnoteMode, splitFootnotesInRange } = require('./pdf-footnotes');
 const { MAX_HTML_BYTES, isHtmlFile, extractHtmlText, extractHtmlTree, htmlReaderDocument, captureHtmlSelection } = require('./html-text');
@@ -516,7 +517,7 @@ class NoteReaderMobilePlugin extends Plugin {
 
   speechConfigurationKey() {
     // Reading preferences shape the next prepared text, not the current voice session.
-    const { resumeRewindSeconds, naturalPauses, volumeLeveling, proseBrackets, readingProfile, academicMathMode, academicMathStyle, academicIntervalStyle, academicFunctionStyle, academicTableMode, academicTableRepeatHeaders, academicSkipNotice, ...other } = this.settings;
+    const { highlightDetail, resumeRewindSeconds, naturalPauses, volumeLeveling, proseBrackets, readingProfile, academicMathMode, academicMathStyle, academicIntervalStyle, academicFunctionStyle, academicTableMode, academicTableRepeatHeaders, academicSkipNotice, ...other } = this.settings;
     const { miniOutlineMode, miniOutlineSide, miniOutlineHover, miniOutlineDepth, miniOutlineTransparent, miniOutlineDoubleClick, miniOutlineWidth, miniOutlineTitleLines, miniOutlineStartup, miniOutlinePlaybackDisplay, miniOutlineCollapsedStyle, floatingPauseButton, floatingButtonStyle, catSize, catMotion, catDrag, catSleep, floatingStopButton, floatingSeekButtons, floatingSpeedButtons, floatingRightClickVolume, floatingExtra1, floatingExtra2, floatingExtra3, practicePreset, ocrEnabled, readingHighlight, readingFollow, persistentAudioCache, backgroundAudio, readingContextMenu, readingFloatingToolbar, readingFloatingAction, speed, volume, settingsLanguage, readingPositions, rememberReadingPosition, chunkLimits, stripMarkdown, mathReadingLanguage, pdfSkipHeaders, pdfFootnoteMode, speechTerms, speechTermsEnabled, ...speech } = other;
     return JSON.stringify(speech);
   }
@@ -1907,6 +1908,7 @@ class NoteReaderMobilePlugin extends Plugin {
     const synthesis = window.speechSynthesis;
     const speech = this.sessionSpeechSettings || this.settings;
     const part = {source:text,text:applyTerms(text,speech)};
+    const unchangedTerms = part.text === text;
     if (speech.naturalPauses && !this.previewOwner) paceParts([part],this.sessionTimeline()?.rhythm?.[this.queue.currentIndex],Infinity);
     const gap = waitForGap(this, this.gapUntil);
     this.gapUntil = 0;
@@ -1916,6 +1918,8 @@ class NoteReaderMobilePlugin extends Plugin {
     }
     if (this.sleepTimer?.check()) return 'cancelled';
     const utterance = new SpeechSynthesisUtterance(part.text);
+    let project;
+    this.readingHighlights?.endWord?.(false);
     let lastBoundary = -Infinity;
     utterance.onboundary = event => {
       if (sessionId !== this.sessionId || runId !== this.runId || utterance !== this.activeUtterance
@@ -1924,6 +1928,11 @@ class NoteReaderMobilePlugin extends Plugin {
       if (!session || !session.segmentOnly) return;
       session.systemProgress = (offset + text.length * event.charIndex / part.text.length) / length;
       if (this.sleepTimer?.check()) return;
+      if (unchangedTerms && this.settings.readingHighlight && this.settings.highlightDetail !== 'segment' &&
+          ['markdown','pdf'].includes(this.readingHighlights?.session?.kind) && event.name === 'word') {
+        project ||= boundaryTracker(text, part.text, offset);
+        this.readingHighlights.showBoundary(project(event));
+      }
       if (Date.now() - lastBoundary < 250) return;
       lastBoundary = Date.now();
       this.renderViews();
@@ -1954,6 +1963,7 @@ class NoteReaderMobilePlugin extends Plugin {
         }
         settled = true;
         this.activePlaybackSettle = null;
+        if (this.activeUtterance === utterance) this.readingHighlights?.endWord?.(outcome === 'ended' && this.practice?.sentences);
         this.activeUtterance = null;
         if (error) {
           reject(error);
@@ -2058,6 +2068,12 @@ class NoteReaderMobilePlugin extends Plugin {
       const settings = currentSettings();
       const context = { ...part.context, isCurrent: () => sessionId === this.sessionId,
         receiving:()=>{ if (this.pendingAudioWait?.key===part.key && this.sessionId===sessionId) this.pendingAudioWait.receiving=true; } };
+      if (settings.speechEngine==='openrouter' && settings.readingHighlight && wantsWords(settings.highlightDetail)
+          && ['markdown','pdf'].includes(this.readingHighlights?.session?.kind) && !this.previewOwner &&
+          part.source && applyTerms(part.source,settings)===part.source) {
+        context.wordSync=true;
+        context.wordSource=part.source;
+      }
       const generate = async () => {
         // A failed prefetch or evicted practice part must not buy another
         // synthesis on the next pass. Memory and device hits remain reusable.
@@ -2220,9 +2236,13 @@ class NoteReaderMobilePlugin extends Plugin {
       bridge: this.onlinePlans?.get(index)?.[part]?.bridge };
     const loadingStarted = this.playbackTimings.now();
     let measuredPlaying = false;
+    if (audioData.wordCues?.length && ['markdown','pdf'].includes(this.readingHighlights?.session?.kind)) {
+      audio.wordSync = require('./online-words').onlineWords(this,audio,audioData,item,index,part,sessionId,runId);
+    }
     audio.onplaying = () => {
       if (sessionId !== this.sessionId || runId !== this.runId || this.activeAudio !== audio) return;
       if (this.pauseRequested) { audio.pause(); return; }
+      audio.wordSync?.tick();
       if (measuredPlaying) return;
       measuredPlaying = true;
       this.statusDetail='';
@@ -2240,6 +2260,7 @@ class NoteReaderMobilePlugin extends Plugin {
     }
     audio.ontimeupdate = () => {
       if (this.activeAudio === audio && this.sleepTimer?.check()) return;
+      audio.wordSync?.tick();
       this.renderViews();
       if (this.activeAudio === audio && Date.now() - (audio.noteReaderSavedAt || 0) >= 5000) {
         audio.noteReaderSavedAt = Date.now();
@@ -2281,6 +2302,7 @@ class NoteReaderMobilePlugin extends Plugin {
       this.activePlaybackSettle = (outcome = 'cancelled') => settle(outcome);
       // Calls, headset changes and OS media controls can pause without a UI click.
       audio.onpause = () => {
+        audio.wordSync?.stop();
         if (!settled && !audio.ended && !audio.practiceAudio?.holding && audio.paused !== false && this.activeAudio === audio
           && sessionId === this.sessionId && runId === this.runId && !this.pauseRequested) this.pauseReading();
       };
@@ -2305,8 +2327,9 @@ class NoteReaderMobilePlugin extends Plugin {
       if (this.practice) audio.practiceAudio = bindPracticeAudio(this.practice, audio, {
         current: () => !settled && this.activeAudio === audio && sessionId === this.sessionId && runId === this.runId,
         play: () => { if (!this.pauseRequested) play(); }, complete,
-        fail: error => settle('',error), update: () => this.renderViews(),
+        fail: error => settle('',error), update: () => { audio.wordSync?.tick(); this.renderViews(); },
       });
+      if (audio.wordSync) audio.onseeked = audio.onratechange = audio.wordSync.tick;
       audio.onended = () => { if (!settled && !audio.practiceAudio?.ended()) complete(); };
       let requested = false;
       const seek = this.pendingSeek;
@@ -2347,6 +2370,8 @@ class NoteReaderMobilePlugin extends Plugin {
   cleanupAudio() {
     this.playbackBlocked = false;
     if (this.activeAudio) {
+      this.activeAudio.wordSync?.dispose();
+      this.activeAudio.onseeked = this.activeAudio.onratechange = null;
       this.activeAudio.practiceAudio?.dispose();
       this.activeAudio.onplaying = null;
       this.activeAudio.onpause = null;
@@ -2380,6 +2405,7 @@ class NoteReaderMobilePlugin extends Plugin {
   }
 
   cancelActivePlayback() {
+    this.readingHighlights?.endWord?.(false);
     clearInterval(this.pendingAudioWait?.timer);
     this.pendingAudioWait=null;
     this.practice?.interrupt();
@@ -2882,10 +2908,20 @@ class NoteReaderMobileSettingTab extends PluginSettingTab {
     addReadingMenuSettings(containerEl, this.plugin, Setting);
     addMiniOutlineSettings(this.plugin, containerEl, Setting);
     require('./settings-heading').settingsHeading(containerEl, Setting, languageIndex === 2 ? '播放' : 'Playback');
-    new Setting(containerEl).setName(languageIndex === 2 ? '高亮朗读段落' : 'Highlight reading passage')
-      .setDesc(languageIndex === 2 ? '在原文中标记当前朗读段落，不强制滚动。无法可靠定位或原文已变化时不显示；不会修改文件。' : 'Mark the current passage in the source without forcing scroll. Hidden when the source changes or cannot be located reliably; files are not modified.')
-      .addToggle(toggle => toggle.setValue(this.plugin.settings.readingHighlight !== false).onChange(async value => {
-        this.plugin.settings.readingHighlight = value; await this.plugin.saveSettings(); this.plugin.renderViews();
+    const zhMarks = languageIndex === 2;
+    new Setting(containerEl).setName(zhMarks ? '正文朗读标记' : 'Reading text highlight')
+      .setDesc(zhMarks ? 'Markdown 和文本型 PDF 逐词模式（实验性）支持能报告词位置的系统音色和部分 OpenRouter 模型。无法准确定位时按段标记，不额外合成。'
+        : 'Word modes for Markdown and text PDFs (experimental) use system word events or supported OpenRouter models. Uncertain matches keep passage marks without extra synthesis.')
+      .addDropdown(dropdown => dropdown.addOption('off', zhMarks ? '关闭' : 'Off')
+        .addOption('segment', zhMarks ? '当前段' : 'Current segment')
+        .addOption('sentence', zhMarks ? '当前句子' : 'Current sentence')
+        .addOption('word', zhMarks ? '当前词语' : 'Current word')
+        .addOption('dual', zhMarks ? '句子＋当前词语' : 'Sentence + current word')
+        .setValue(this.plugin.settings.readingHighlight === false ? 'off' : this.plugin.settings.highlightDetail)
+        .onChange(async value => {
+        this.plugin.settings.readingHighlight = value !== 'off';
+        if (value !== 'off') this.plugin.settings.highlightDetail = value;
+        await this.plugin.saveSettings(); this.plugin.renderViews();
       }));
 
     new Setting(containerEl)

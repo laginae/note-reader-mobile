@@ -102,6 +102,30 @@ function fixture(overrides = {}) {
   return plugin;
 }
 
+test('system word boundaries carry practice offsets without re-rendering the toolbar for each event', async t=>{
+  const saved=[global.window,global.SpeechSynthesisUtterance];
+  t.after(()=>{[global.window,global.SpeechSynthesisUtterance]=saved;});
+  let utterance;
+  global.window={speechSynthesis:{speak:u=>{utterance=u;},getVoices:()=>[]}};
+  global.SpeechSynthesisUtterance=class {};
+  const p=fixture({speechEngine:'system',highlightDetail:'dual'});
+  let renders=0;
+  const events=[];
+  p.renderViews=()=>renders++;
+  p.readingHighlights={session:{kind:'markdown'},showBoundary:cue=>events.push(cue)};
+  const pending=p.playSystemChunk('Read now.',5,14);
+  await new Promise(r=>setImmediate(r));
+  const event={name:'word',charIndex:0,charLength:4};
+  utterance.onboundary({...event,name:'sentence'});
+  utterance.onboundary(event);
+  utterance.onboundary({...event,charIndex:5,charLength:3});
+  p.pauseRequested=true;utterance.onboundary(event);
+  assert.deepEqual(events.map(e=>e.word.start),[5,10]);
+  assert.equal(renders,1);
+  utterance.onend();assert.equal(await pending,'ended');
+  p.pauseRequested=false;utterance.onboundary(event);assert.equal(events.length,2);
+});
+
 test('reading menu and floating icon preferences do not interrupt playback', async () => {
   const plugin=fixture(); let stops=0; plugin.stopReading=()=>{stops++;};
   plugin.settings.readingContextMenu=false;
@@ -110,6 +134,7 @@ test('reading menu and floating icon preferences do not interrupt playback', asy
   plugin.settings.persistentAudioCache=true;
   plugin.settings.backgroundAudio=true;
   plugin.settings.readingHighlight=false;
+  plugin.settings.highlightDetail='dual';
   plugin.settings.readingFollow=true;
   plugin.settings.ocrEnabled=true;
   plugin.settings.miniOutlineMode='off';

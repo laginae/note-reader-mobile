@@ -10,7 +10,7 @@ Select a passage or start a chapter from the mini outline. To find another spot,
 
 [Install and start](#install-and-start) · [Voice options](#voice-options) · [User guide](docs/guide.md) · [Privacy](#privacy)
 
-[3.0.0](docs/releases/3.0.0.md) · Set a sleep timer and start from your selection in Reading view. Update in place to keep your settings. [Changelog](CHANGELOG.md)
+[3.2.0](docs/releases/3.2.0.md) · Improved PDF selection and passage tracking. Update in place to keep your settings. [Changelog](CHANGELOG.md)
 
 Auto-follow and background playback are experimental and off by default. [Device compatibility](#device-validation)
 
@@ -52,7 +52,7 @@ This experimental option requires an API key, model access and API credit. Test 
 
 ## Reading controls
 
-- **Follow a passage.** Tap the highlighter to mark the current passage in the original document. [Auto-follow](docs/guide.md#playback-and-limits) is a separate, experimental option.
+- **Follow a passage.** Tap the highlighter to mark the current passage in the original document. [Auto-follow](docs/guide.md#playback-and-limits) is a separate, experimental option. Some voices also support [experimental word highlighting](docs/guide.md#word-highlighting), with sentence or passage marks as a fallback.
 - **Listen to a paper.** Preview the PDF page or selection first. Use Everyday for fewer interruptions or Academic detail for more explicit formulas and table labels. [PDF sections and footnotes](docs/guide.md#pdf-sections-and-footnotes)
 - **Read a scan.** The optional [local OCR pack](docs/local-ocr.md#english-summary) handles one page or image at a time. Review the text before playback. OCR is experimental and off by default.
 - **Export audio.** [WAV export](docs/guide.md#audio-export) synthesizes the chosen range again with an online engine and may incur charges. Device speech cannot be exported.

@@ -1,10 +1,10 @@
-# CozyCat Read Aloud Mobile: user guide (3.0.0)
+# CozyCat Read Aloud Mobile: user guide (3.2.0)
 
 [Home](../README.md) · [简体中文](guide.zh-CN.md) · [Changelog](../CHANGELOG.md)
 
 [Online setup](#online-setup) · [Mini outline](#mini-outline) · [Device validation](#device-validation) · [Privacy](#privacy) · [PDF](#pdf-sections-and-footnotes) · [Export](#audio-export) · [Playback limits](#playback-and-limits) · [Manual install](#manual-installation) · [Development](#development)
 
-## Quick start for 3.0.0
+## Quick start for 3.2.0
 
 1. **Start listening.** Open a note, tap the reader icon, select a range and press Play. Device speech is the mobile default. Use the settings header to switch between English and Chinese. Search for “voice” or “buffer” to find options inside collapsed groups.
 2. **Change speed.** Choose **0.5× to 3×** on the toolbar or in the expanded player. Online and self-hosted services synthesize at normal speed. The player changes speed locally without requesting new audio just for a rate change. Device speech uses the system’s own rate control and may change on the next utterance.
@@ -16,6 +16,10 @@
 **Will the audio fade out?** On supported devices, online or self-hosted audio fades over the last five seconds of a timed stop or briefly before a chapter or segment ends. It stops without a jump in volume. Cancel during the fade to keep listening at the current volume setting. Device speech stops without a player fade. [Volume controls and device limits](#playback-and-limits)
 
 **Interrupted export? Keep the dialog open.** If it shows how many segments were kept, you have up to **10 minutes** to continue in that dialog. [Resume an export](#audio-export)
+
+## Word highlighting
+
+Under **Playback → Reading text highlight**, select **Current word** or **Sentence + current word**. These experimental options work in Markdown and selectable PDFs with system voices that report word positions and supported OpenRouter models. Unsupported devices, missing timing or unreliable positions keep passage marks. Mobile Azure continues to use HTTPS.
 
 ## Shadowing
 
@@ -119,7 +123,7 @@ CozyCat updates its own Editing Toolbar entry only when you explicitly toggle th
 - **Adjust the reading style and speed.** In concise mode, skip “of” in simple functions or hear just the endpoints of an interval. Optional floating controls change speed in 0.25x steps and show the new rate. Right-click volume adjustment is a separate option.
 - **Optional OCR (experimental):** off by default, with a separately installed resource pack and single-page recognition. Read printed text in scanned PDFs and PNG/JPEG/WebP after editing the preview. No image upload, no model load at startup. Physical iPhone/iPad/Android validation is pending. [Setup and device checklist](local-ocr.md).
 - **Read beside your document:** touch-sized controls with pause, Stop, speed and current-audio seeking.
-- **Passage highlighting:** a soft highlight marks the current passage in Markdown reading/editing views, text-based PDFs and accessible local HTML Reader views. Toggle the highlighter icon or **Playback > Highlight reading passage**. This is passage-level, not word timing or automatic scrolling. Uncertain matches are left unmarked; changing the source clears stale marks. Highlighting does not modify files or send extra text to speech providers.
+- **Reading highlights:** mark the current passage in Markdown, text PDFs and accessible local HTML Reader views. Tap the highlighter to toggle marks. Auto-follow is separate. Unreliable matches stay unmarked and edits clear outdated marks. Highlighting does not modify files or send additional text.
 - **Editor menu:** Markdown Live Preview/Source context menus offer Read aloud from here and Read selected text. Mobile availability depends on Obsidian exposing its editor menu; the system selection popup is not replaced. Existing toolbar actions remain available for PDF, HTML and reading views.
 - **Academic PDF reading:** The reader separates side-by-side abstracts and keywords, groups numbered equations, skips verified chart labels while keeping captions, and reads tables by row when cell boundaries are clear. Header, footer and footnote controls remain available.
 - **PDF formula handling:** when Strip Markdown is enabled, local font evidence can repair known math-font encoding errors. Smart mode skips complex equations while retaining readable short expressions. Full-file, section and selected-text reading use the same rules; ambiguous selections ask you to select again rather than read nearby text. This is not OCR or a guarantee for every PDF font.
@@ -284,7 +288,7 @@ Concise style recognizes short intervals when nearby prose explicitly identifies
 Filtering is conservative: uncertain edge text, larger titles and numbered headings are retained. When starting partway through a PDF, up to three preceding pages provide local recognition evidence but are not read aloud. Unique headers, unusual margins, rotated pages or missing text coordinates may remain unfiltered; disable the setting if body text is omitted.
 
 - The five-second buttons and current-audio slider only seek within the loaded online audio, not future chunks or system speech.
-- Scans without a usable text layer need OCR first. Passage highlighting requires a reliable match and does not track individual words.
+- Scans without a usable text layer need OCR first. Word marks are not drawn on the scanned image.
 - Mobile does not write PDF bookmarks or integrate with external Web viewer pages or Copilot.
 - Reading-order and resume anchors are heuristic. Complex PDFs and changed files may need a new selected starting point.
 - Background/lock-screen playback is not guaranteed. Hidden playback pauses by default; the experimental opt-in applies only to online/self-hosted audio.

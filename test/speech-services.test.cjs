@@ -94,6 +94,27 @@ test('OpenRouter sends only ZDR requests and reads a named Obsidian secret', asy
 const app = {secretStorage: {getSecret: () => 'test-credential'}};
 const response = bytes => ({status: 200, arrayBuffer: bytes, headers: {}});
 
+test('timed OpenRouter mobile speech uses the same privacy policy, no neighbouring text or fallback purchase',async()=>{
+  const settings=normalizeSettings({speechEngine:'openrouter',openRouterModel:'hexgrad/kokoro-82m',
+    openRouterConsent:true,openRouterSecretName:'sample',readingHighlight:true,highlightDetail:'dual'});
+  const ctx={wordSync:true,wordSource:'Go.',previous:'not requested'};
+  let requests=0;
+  const clip=await synthesizeOnlineChunk('Go.',settings,app,async req=>{
+    requests++;
+    const body=JSON.parse(req.body);
+    assert.deepEqual(body.timestamp_granularities,['word']);
+    assert.deepEqual(body.provider,{zdr:true,data_collection:'deny'});
+    assert.doesNotMatch(req.body,/not requested|wordSource/);
+    return response(jsonBytes({audio:base64(mp3()),media_type:'audio/mpeg',words:[{text:'Go.',start:0,end:.02}]}));
+  },()=>settings,ctx);
+  assert.equal(clip.wordCues.length,1);
+  assert.equal(requests,1);
+  await assert.rejects(synthesizeOnlineChunk('Go.',settings,app,async()=>{
+    requests++;return {status:404};
+  },()=>settings,ctx),/404/);
+  assert.equal(requests,2);
+});
+
 test('MiMo sends the complete assistant text, normal speed and selected voice', async () => {
   let request;
   const settings = normalizeSettings({speechEngine: 'mimo', mimoConsent: true, mimoSecretName: 'mimo-key', speed: 2});

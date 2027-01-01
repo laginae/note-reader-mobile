@@ -152,12 +152,30 @@
   background-color: var(--background-modifier-hover);
 }
 
+.note-reader-mobile-word { background-color: rgba(232, 182, 53, 0.48); }
+::highlight(cozycat-word) { background-color: rgba(232, 182, 53, 0.48); }
+.note-reader-mobile-sentence { background-color: rgba(232, 182, 53, 0.14); }
+::highlight(cozycat-sentence) { background-color: rgba(232, 182, 53, 0.14); }
+
 .note-reader-mobile-speaking {
   background-color: rgba(232, 182, 53, 0.22);
   box-shadow: inset 3px 0 rgba(184, 137, 20, 0.65);
 }
 .note-reader-mobile-speaking:dir(rtl) { box-shadow: inset -3px 0 rgba(184, 137, 20, 0.65); }
 
+.cozycat-pdf-ink {
+  position: absolute;
+  pointer-events: none;
+  user-select: none;
+  z-index: calc(var(--layer-cover, 5) - 2);
+  border-radius: 2px;
+  background-color: rgba(232, 182, 53, 0.18);
+}
+.cozycat-pdf-ink.cozycat-pdf-word {
+  z-index: calc(var(--layer-cover, 5) - 1);
+  background-color: rgba(232, 182, 53, 0.46);
+}
+.note-reader-mobile-pdf-highlight.cozycat-pdf-muted { visibility: hidden; }
 .note-reader-mobile-pdf-highlight {
   position: absolute;
   inset: 0;

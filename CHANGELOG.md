@@ -16,6 +16,12 @@ The [compatibility map](versions.json) also lists 0.1.0, without a separate note
 
 ## 3.x
 
+### 3.2
+
+| Version / 版本 | Date / 日期 | Notes / 说明 | Release / 发布 |
+| --- | --- | --- | --- |
+| 3.2.0 | 2027-01-01 | [PDF selection and reading position / PDF 选区与朗读定位](docs/releases/3.2.0.md) | [GitHub](https://github.com/laginae/note-reader-mobile/releases/tag/3.2.0) |
+
 ### 3.0
 
 | Version / 版本 | Date / 日期 | Notes / 说明 | Release / 发布 |

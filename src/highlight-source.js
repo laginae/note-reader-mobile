@@ -35,14 +35,23 @@ function markdownBlocks(text) {
   flush(offset); return blocks;
 }
 
-function mapSpeechBlocks(blocks, chunks) {
+function mapSpeechBlocks(blocks, chunks, alignment) {
   const actual = chunks.map(chunk => compact(typeof chunk === 'string' ? chunk : chunk.text)).join('');
   const candidates = blocks.filter(block => block.speech);
-  const ordered = candidates.map(block => block.speech).join('') === actual;
+  const entire = candidates.map(block => block.speech).join('');
+  const ordered = entire === actual;
+  // An exact, unique selection can begin and end inside a PDF line.
+  const clipped = !ordered && candidates.some(b=>b.target?.literalLength) ? uniqueIndex(entire,actual) : -1;
   const counts = new Map();
   for (const block of candidates) counts.set(block.speech, (counts.get(block.speech) || 0) + 1);
-  let cursor = 0, searchBudget = 64_000_000;
+  let cursor = clipped >= 0 ? -clipped : 0, searchBudget = 64_000_000;
   const mapped = candidates.flatMap(block => {
+    if (clipped >= 0) {
+      const start=cursor;
+      cursor+=block.speech.length;
+      const whole = start>=0 && cursor<=actual.length;
+      return start<actual.length && cursor>0 && (whole || block.target?.literalLength) ? [{...block,start,end:cursor}] : [];
+    }
     let start = ordered ? cursor : -1;
     // Bound ambiguous-document scans; highlighting must not hold up synthesis.
     if (!ordered && counts.get(block.speech) === 1 && searchBudget >= actual.length) {
@@ -57,7 +66,14 @@ function mapSpeechBlocks(blocks, chunks) {
     const start = cursor; cursor += compact(typeof chunk === 'string' ? chunk : chunk.text).length;
     while (blockIndex < mapped.length && mapped[blockIndex].end <= start) blockIndex++;
     const targets = [];
-    for (let i = blockIndex; i < mapped.length && mapped[i].start < cursor; i++) if (mapped[i].target) targets.push(mapped[i].target);
+    const matches = [];
+    for (let i = blockIndex; i < mapped.length && mapped[i].start < cursor; i++) if (mapped[i].target) {
+      const {target,speech}=mapped[i];
+      // A progressive batch can begin midway through its carried line.
+      targets.push(target.literalLength ? {...target, start:mapped[i].start-start-(target.literalLength-speech.length)} : target);
+      if (alignment) matches.push({block:mapped[i], relativeStart:mapped[i].start-start});
+    }
+    alignment?.push(matches);
     return targets;
   });
 }
@@ -86,7 +102,9 @@ function markdownHighlightSource(raw, chunks, clean, context) {
       return to > from ? [{ ...block, speech: block.speech.slice(from, to) }] : [];
     });
   }
-  return { kind: 'markdown', text, ranges: mapSpeechBlocks(blocks, chunks), blocks };
+  const alignment = [];
+  const ranges = mapSpeechBlocks(blocks, chunks, alignment);
+  return { kind: 'markdown', text, ranges, blocks, alignment };
 }
 
 function pdfHighlightBlocks(pages, clean) {
@@ -103,7 +121,9 @@ function pdfHighlightBlocks(pages, clean) {
       const speech = compact(clean(speechText(text)));
       if (!speech) return [];
       if (/^(?:[.。]*)(?:Formula|公式)[.。]*$/i.test(speech)) return [{ speech, target: null }];
-      return [{ speech, target: { kind: 'pdf', page: page.pageNumber, rect: change?.rect || line.highlightRect } }];
+      const literal = !change && compact(text)===speech;
+      return [{ speech, target: { kind: 'pdf', page: page.pageNumber, rect: change?.rect || line.highlightRect,
+        ...(literal ? {literalLength:speech.length,joined:line.text!==text && line.text===text+'-'} : {}) } }];
     });
   });
 }

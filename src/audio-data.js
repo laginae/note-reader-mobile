@@ -41,9 +41,9 @@ function validateWave(value) {
   return bytes;
 }
 
-function validateMp3(value) {
+function validateMp3(value, timing) {
   const bytes = bytesOf(value);
-  let offset = 0, frames = 0;
+  let offset = 0, frames = 0, duration = 0;
   if (ascii(bytes, 0, 3) === 'ID3') {
     if (bytes.length < 10 || bytes[6] & 128 || bytes[7] & 128 || bytes[8] & 128 || bytes[9] & 128) throw new Error('Invalid MP3 metadata.');
     offset = 10 + ((bytes[6] << 21) | (bytes[7] << 14) | (bytes[8] << 7) | bytes[9]);
@@ -59,13 +59,15 @@ function validateMp3(value) {
     const size = Math.floor((version === 3 ? 144000 : 72000) * bitrates[bitrateIndex] / rates[rateIndex]) + ((c >> 1) & 1);
     if (offset + size > bytes.length) throw new Error('Truncated MP3 audio. / MP3 音频不完整。');
     offset += size; frames++;
+    duration += (version === 3 ? 1152 : 576) / rates[rateIndex];
   }
   if (!frames || (offset !== bytes.length && !bytes.subarray(offset).every(byte => byte === 0))) throw new Error('The service did not return valid MP3 audio. / 服务未返回有效 MP3 音频。');
+  if (timing) timing.duration=duration;
   return bytes;
 }
 
-function asAudio(value, wav = false) {
-  const bytes = wav ? validateWave(value) : validateMp3(value);
+function asAudio(value, wav = false, timing) {
+  const bytes = wav ? validateWave(value) : validateMp3(value,timing);
   return { arrayBuffer: bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength), mimeType: wav ? 'audio/wav' : 'audio/mpeg' };
 }
 

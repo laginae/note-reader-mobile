@@ -4,6 +4,8 @@ const { academicOptions } = require('@laginae/note-reader-core');
 const { compact, mapSpeechBlocks, markdownHighlightSource } = require('./highlight-source');
 const { extractHtmlTree, htmlReaderDocument, isHtmlFile } = require('./html-text');
 const { locateReadingTarget, watchReadingBrowse, pdfViewer } = require('./reading-follow');
+const { WordPaint } = require('@laginae/note-reader-core/word-paint');
+const { alignSentence, wantsWords } = require('@laginae/note-reader-core/word-sync');
 const MARK = 'note-reader-mobile-speaking';
 const OVERLAY = 'note-reader-mobile-pdf-highlight';
 
@@ -40,13 +42,45 @@ class ReadingHighlights {
     }
     if (source) this.session = { ...source, file, path: file.path, mtime: file.stat?.mtime, size: file.stat?.size };
   }
+  showBoundary(cue) {
+    const p = this.plugin, s = this.session, index = p.queue.currentIndex;
+    if (!s || !cue) { this.endWord(false); return; }
+    if (s.kind === 'pdf') {
+      this.sync = {index, sentence:cue.sentence, word:cue.word};
+      this.update(); return;
+    }
+    if (this.sync?.index !== index || this.sync.sentence.start !== cue.sentence.start) {
+      this.sync = null;
+      const text = p.queue.items[index]?.text;
+      for (const {block,relativeStart} of s.alignment?.[index] || []) {
+        block.from = block.target.from;
+        block.text ??= s.text.slice(block.from,block.target.to);
+        const aligned = alignSentence(text,cue.sentence,block,relativeStart);
+        if (aligned) { this.sync = { ...aligned, index }; break; }
+      }
+    }
+    if (this.sync) this.sync.word = cue.word;
+    this.update();
+  }
+  endWord(hold) {
+    if (!this.sync) return;
+    if (hold) this.sync.word = null;
+    else this.sync = null;
+    this.update();
+  }
   current(includeUnmarked = false) {
     const p = this.plugin, s = this.session, view = p.getSourceLeaf()?.view;
     if (!s || (!includeUnmarked && p.settings.readingHighlight === false) || !p.queue.items.length || ['complete', 'error'].includes(p.queue.status)
       || (typeof document !== 'undefined' && document.hidden) || !view?.file || view.file.path !== s.path
       || (s.kind !== 'markdown' && (view.file.stat?.mtime !== s.mtime || view.file.stat?.size !== s.size
         || (view.file !== s.file && !Number.isFinite(s.mtime))))) return null;
-    if (s.kind === 'markdown' && view.editor?.getValue?.() !== s.text) return null;
+    if (s.kind === 'markdown') {
+      const doc = view.editor?.cm?.state?.doc;
+      if (!doc || this.verifiedDoc !== doc) {
+        if (view.editor?.getValue?.() !== s.text) return null;
+        this.verifiedDoc = doc;
+      }
+    }
     if (s.kind === 'html') {
       const doc = htmlReaderDocument(view);
       if (!doc?.body) return null;
@@ -59,6 +93,13 @@ class ReadingHighlights {
     }
     s.file = view.file;
     const targets=s.ranges[p.queue.currentIndex] || [];
+    const detail = p.settings.highlightDetail;
+    if (this.sync?.index === p.queue.currentIndex && detail && detail !== 'segment' && p.settings.readingHighlight !== false) {
+      if (s.kind==='pdf') return {...s,view,targets,detail,pdfCue:this.sync};
+      const sync = this.sync, word = wantsWords(detail) && sync.word;
+      const mark = word && sync.wordRange(word);
+      return { ...s, view, sync, word, mark, detail, targets:[{kind:'markdown', ...sync.range}], practiceOffset:sync.range.from };
+    }
     const unit=p.practice?.sentences && p.practice.unit;
     if (unit && s.kind==='markdown' && targets.length===1 && typeof s.text==='string') {
       const first=targets[0];
@@ -75,6 +116,7 @@ class ReadingHighlights {
     try { this.draw(force, recheck); } catch { this.clear(); }
   }
   draw(force, recheck) {
+    if (this.plugin.settings.readingHighlight === false || this.plugin.settings.highlightDetail === 'segment') this.sync = null;
     const data = this.current(this.plugin.settings.readingFollow === true);
     if (!data) {
       if (this.session?.kind === 'html' && htmlReaderDocument(this.plugin.getSourceLeaf()?.view) !== this.session.doc) {
@@ -83,9 +125,13 @@ class ReadingHighlights {
       this.clear(); return;
     }
     const root = data.kind === 'html' ? data.doc.body : data.view.contentEl;
-    const key = [this.plugin.queue.currentIndex, data.practiceOffset, this.plugin.settings.readingHighlight, this.plugin.settings.readingFollow, data.view.getMode?.()].join(':');
+    const key = [this.plugin.queue.currentIndex, data.practiceOffset, data.detail, this.plugin.settings.readingHighlight, this.plugin.settings.readingFollow, data.view.getMode?.()].join(':');
     const changed = key !== this.key || data.view !== this.view || root !== this.root;
-    if (!force && !changed) return;
+    if (!force && !changed) {
+      this.pdfWords?.draw(data.pdfCue,data.detail,this.overlays);
+      if (data.sync) { this.paint?.update(data.word); this.refreshEditors(); }
+      return;
+    }
     const previous = changed ? null : this.followAnchor;
     this.clear(); this.key = key; this.view = data.view; this.root = root;
     const target = data.targets[0];
@@ -100,6 +146,13 @@ class ReadingHighlights {
           const targets = data.targets.filter(target => target.from < to && target.to > from);
           if (!targets.length) continue;
           if (targets.includes(target)) rendered = section.el;
+          if (data.sync) {
+            this.paint ||= new WordPaint();
+            if (this.paint.bind(section.el,data.sync.text,data.sync.sentence,data.detail)) {
+              this.paint.update(data.word);
+              continue;
+            }
+          }
           // Do not tint a whole list when only one item is being read.
           if (section.el.querySelector('li')) {
             for (const target of targets) {
@@ -121,12 +174,13 @@ class ReadingHighlights {
       }
     } else if (highlighting) {
       const viewer = pdfViewer(data.view);
+      const {MobilePdfWords,viewportRect}=require('./pdf-words');
       const groups = new Map();
       for (const target of data.targets) {
         const page = viewer?.getPageView?.(target.page - 1);
-        if (!page?.div?.isConnected || !page.viewport?.convertToViewportRectangle) continue;
-        const rect = page.viewport.convertToViewportRectangle(target.rect);
-        if (!rect.every(Number.isFinite)) continue;
+        if (!page?.div?.isConnected) continue;
+        const rect = viewportRect(page.viewport,target.rect);
+        if (!rect) continue;
         if (!groups.has(page)) groups.set(page, []);
         groups.get(page).push(rect);
       }
@@ -141,6 +195,10 @@ class ReadingHighlights {
           overlay.append(mark);
         }
         page.div.append(overlay); this.overlays.push(overlay);
+      }
+      if (data.pdfCue && viewer) {
+        this.pdfWords=new MobilePdfWords(viewer,data.targets,this.plugin.queue.items[data.pdfCue.index].text);
+        this.pdfWords.draw(data.pdfCue,data.detail,this.overlays);
       }
     }
     const win = root?.ownerDocument?.defaultView;
@@ -168,7 +226,9 @@ class ReadingHighlights {
     }
     if (root && win?.MutationObserver) {
       this.observer = new win.MutationObserver(records => {
-        const owned = node => node.nodeType === 1 && (node.classList.contains(OVERLAY) || node.closest(`.${OVERLAY}`));
+        if (data.sync && data.view.getMode?.() !== 'preview' &&
+            records.every(r => r.target.closest?.('.cm-content'))) return;
+        const owned = node => node.nodeType === 1 && (node.classList.contains('cozycat-pdf-ink') || node.classList.contains(OVERLAY) || node.closest(`.${OVERLAY}`));
         if (this.overlays.every(el => el.isConnected)
           && records.every(record => record.type === 'childList' && [...record.addedNodes, ...record.removedNodes].every(owned))) return;
         this.schedule();
@@ -199,6 +259,8 @@ class ReadingHighlights {
   }
   mark(element) { element.classList.add(MARK); this.marked.add(element); }
   clear() {
+    this.pdfWords?.clear(); this.pdfWords=null;
+    this.paint?.clear();
     this.unwatchBrowse?.(); this.unwatchBrowse = null;
     this.observer?.disconnect(); this.observer = null; this.resize?.disconnect(); this.resize = null;
     if (this.pending) clearTimeout(this.pending); this.pending = null;
@@ -209,7 +271,7 @@ class ReadingHighlights {
     this.key = null; this.view = null; this.root = null; this.followAnchor = null;
     this.refreshEditors();
   }
-  dispose() { clearTimeout(this.restoreTimer); this.restoreTimer = null; this.session = null; this.clear(); }
+  dispose() { clearTimeout(this.restoreTimer); this.restoreTimer = null; this.session = this.verifiedDoc = this.sync = null; this.clear(); }
   refreshEditors() { for (const editor of this.editors) editor.refresh(); }
   installEditor() {
     if (this.editorInstalled || !this.plugin.registerEditorExtension) return;
@@ -222,11 +284,19 @@ class ReadingHighlights {
       constructor(view) { this.view = view; this.decorations = Decoration.none; controller.editors.add(this); this.rebuild(); }
       ranges() {
         const data = controller.current(), info = this.view.state.field(editorInfoField, false);
-        return data?.kind === 'markdown' && info?.file?.path === data.file.path && this.view.state.doc.toString() === data.text ? data.targets : [];
+        if (data?.kind !== 'markdown' || info?.file?.path !== data.file.path) return [];
+        if (this.doc !== this.view.state.doc) {
+          this.doc = this.view.state.doc; this.text = this.doc.toString();
+        }
+        if (this.text !== data.text) return [];
+        if (!data.sync) return data.targets;
+        const marks = data.mark && data.detail === 'word' ? [] : [{...data.sync.range, cls:'note-reader-mobile-sentence'}];
+        if (data.mark) marks.push({...data.mark, cls:'note-reader-mobile-word'});
+        return marks;
       }
       rebuild() {
         const ranges = this.ranges(); this.key = JSON.stringify(ranges);
-        this.decorations = Decoration.set(ranges.filter(r => r.to > r.from).map(r => Decoration.mark({ class: MARK }).range(r.from, r.to)), true);
+        this.decorations = Decoration.set(ranges.filter(r => r.to > r.from).map(r => Decoration.mark({ class: r.cls || MARK }).range(r.from, r.to)), true);
       }
       update(update) { if (update.docChanged || update.transactions.some(t => t.effects.some(e => e.is(effect)))) this.rebuild(); }
       refresh() { if (JSON.stringify(this.ranges()) !== this.key) this.view.dispatch({ effects: effect.of(null) }); }

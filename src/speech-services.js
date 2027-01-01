@@ -1,6 +1,7 @@
 'use strict';
 
 const { requestUrl } = require('obsidian');
+const { routerGranularity, readTimedEnvelope, timedSpeech } = require('@laginae/note-reader-core/speech-timing');
 const {
   OPENROUTER_ENDPOINT,
   MIMO_ENDPOINT,
@@ -141,17 +142,34 @@ async function synthesizeOpenRouter(text, settings, app, requestFn, context = {}
     context.assertCurrent?.();
   }
   const key = readSecret(app, settings.openRouterSecretName, 'OpenRouter API');
-  return postForAudio({
+  const body = buildOpenRouterRequestBody(text, settings, context);
+  const granularity = context.wordSync ? routerGranularity(body.model,text) : null;
+  if (granularity) body.timestamp_granularities=[granularity];
+  const request = {
     url: OPENROUTER_ENDPOINT,
     headers: {
-      Accept: 'audio/mpeg',
+      Accept: granularity ? 'application/json' : 'audio/mpeg',
       Authorization: `Bearer ${key}`,
       'Content-Type': 'application/json',
       'HTTP-Referer': 'https://github.com/laginae/note-reader-mobile',
       'X-Title': 'CozyCat Read Aloud Mobile',
     },
-    body: JSON.stringify(buildOpenRouterRequestBody(text, settings, context)),
-  }, 'OpenRouter TTS', requestFn);
+    body: JSON.stringify(body),
+  };
+  if (!granularity) return postForAudio(request,'OpenRouter TTS',requestFn);
+  const response=await postResponse(request,'OpenRouter TTS',requestFn || requestUrl);
+  context.assertCurrent?.();
+  if (/^audio\/mpeg(?:;|$)/i.test(response.headers?.['content-type'] || response.headers?.['Content-Type'] || ''))
+    return asAudio(response.arrayBuffer);
+  const {audioBytes,events}=readTimedEnvelope(response.arrayBuffer,granularity,b64=>{
+    if (Uint8Array.fromBase64) return Uint8Array.fromBase64(b64);
+    const binary=atob(b64), bytes=new Uint8Array(binary.length);
+    for(let i=0;i<bytes.length;i++) bytes[i]=binary.charCodeAt(i);
+    return bytes;
+  });
+  const info={};
+  const audio=asAudio(audioBytes,false,info);
+  return {...audio,...timedSpeech(context.wordSource || text,text,events,info.duration)};
 }
 
 async function synthesizeRemoteCosyVoice(text, settings, app, requestFn = guardedFetch) {
