@@ -1,6 +1,6 @@
 'use strict';
 
-const { markdownStructure } = require('@laginae/note-reader-core/markdown-syntax');
+const { markdownStructure, markdownFence } = require('@laginae/note-reader-core/markdown-syntax');
 const { speechText, pdfChangesForRange } = require('./pdf-speech');
 const compact = value => String(value || '').replace(/\s/g, '');
 
@@ -46,11 +46,7 @@ function markdownBlocks(text, {propsEnd,comments} = markdownStructure(text)) {
     const commentOnly = !fence && !math && lineHasOnlyComments(offset, lineEnd);
     const special = /^\s*(?:#{1,6}\s|[-+*]\s|\d+[.)]\s)/.test(line);
     if (!fence && !math && !inCommentBefore && (special || commentOnly)) flush(offset);
-    const marker = trimmed.match(/^(`{3,}|~{3,})/);
-    if (marker && !inCommentBefore) {
-      if (!fence) fence = marker[1];
-      else if (marker[1][0] === fence[0] && marker[1].length >= fence.length) fence = '';
-    }
+    if (!math && !inCommentBefore) fence = markdownFence(line, fence);
     const inCommentAfter = inCommentAt(lineEnd);
     const inComment = inCommentBefore || inCommentAfter;
     if (!fence && !inComment && trimmed === '$$') math = !math;

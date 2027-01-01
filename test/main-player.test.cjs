@@ -2127,6 +2127,82 @@ test('system voice settings listen to voiceschanged, support manual refresh, and
   assert.equal(listeners.size, 0);
 });
 
+test('system voice volume can recover from a synced mute even with read-only media volume', async t => {
+  const saved = [global.Audio, global.window, global.SpeechSynthesisUtterance];
+  t.after(() => { [global.Audio, global.window, global.SpeechSynthesisUtterance] = saved; });
+  global.Audio = class { get volume() { return 1; } set volume(_) {} };
+  const volumes = [];
+  global.SpeechSynthesisUtterance = class {};
+  global.window = {speechSynthesis:{getVoices:()=>[],speak:u=>{volumes.push(u.volume);u.onend();}}};
+  const p = fixture({ speechEngine:'system', settingsLanguage:'chinese', volume:0 });
+  sourceFixture(p);
+  const panel = new Element();
+  p.renderView(panel);
+  const refs = p.playerViews.get(panel);
+  assert.equal(refs.volume.disabled, false);
+  const tab = new loaded.__test.NoteReaderMobileSettingTab(p.app,p);
+  tab.activeTab = 'playback'; tab.display();
+  const row = tab.containerEl.all().flatMap(el=>el.rows||[]).find(r=>r.name==='音量');
+  assert.notEqual(row.input.disabled,true);
+  assert.equal(p.settings.volume,0);
+  assert.equal(p.applyVolume(0.6),true);
+  await p.playSystemChunk('Sample.');
+  assert.deepEqual(volumes,[0.6]);
+});
+
+test('mobile fade uses the new slider value immediately and restores that value on cancel', t => {
+  t.mock.method(Date, 'now', () => 1000);
+  const p = fixture({speechEngine:'mimo',volume:0.8});
+  p.renderViews = () => {};
+  p.activeAudio = {volume:0.8};
+  p.queue.status = 'playing';
+  const {withPlaybackLevels, applyPlaybackVolume} = require('../src/playback-level');
+  const timer = p.sleepTimer = withPlaybackLevels(require('../src/background-audio').mobileSleepTimer(p));
+  applyPlaybackVolume(p.activeAudio,0.8,timer,0.5);
+  timer.job = {id:p.sessionId,deadline:3500};
+  timer.check();
+  assert.equal(p.activeAudio.volume,0.2);
+  p.applyVolume(0); assert.equal(p.activeAudio.volume,0);
+  p.applyVolume(0.6); assert.equal(p.activeAudio.volume,0.15);
+  timer.cancel(); assert.equal(p.activeAudio.volume,0.3);
+});
+
+test('the returning view samples the current audio clock before drawing', () => {
+  const p = fixture({speechEngine:'mimo', backgroundAudio:true});
+  const events = [];
+  p.activeAudio = {wordSync:{tick:()=>events.push('clock')}};
+  p.readingHighlights = {update:()=>events.push('draw'),restoreView:()=>events.push('restore')};
+  p.renderViews = () => {};
+  p.onReadingVisibility(true); p.onReadingVisibility(false);
+  assert.deepEqual(events,['draw','clock','draw','restore']);
+});
+
+test('failed toolbar removal retains its preference and original shortcut', async () => {
+  const p = fixture({readingFloatingToolbar:true, readingFloatingAction:'from-selection'});
+  p.manifest = {id:'cozy'};
+  const owned = {id:'cozy:read-toolbar-selection',name:'Read from selection',icon:'lucide-volume-2'};
+  const settings = {menuCommands:[owned]};
+  p.app.plugins = {plugins:{'editing-toolbar':{settings,saveSettings:async()=>{throw new Error('Unavailable');}}}};
+  await p.resetSettingsToDefaults();
+  assert.deepEqual(settings.menuCommands,[owned]);
+  assert.equal(p.saved.at(-1).readingFloatingToolbar,true);
+  assert.equal(p.saved.at(-1).readingFloatingAction,'from-selection');
+});
+
+test('confirmed reset removes only the owned Editing Toolbar icon', async () => {
+  const p = fixture({readingFloatingToolbar:true});
+  p.manifest = {id:'cozy'};
+  const owned = {id:'cozy:read-toolbar-selection',name:'Read selected text',icon:'lucide-volume-2'};
+  const custom = {...owned, name:'Custom'};
+  let saved = 0;
+  const settings = {menuCommands:[owned],followingCommands:[custom]};
+  p.app.plugins = {plugins:{'editing-toolbar':{settings,saveSettings:async()=>{saved++;}}}};
+  await p.resetSettingsToDefaults();
+  assert.deepEqual(settings.menuCommands,[]);
+  assert.deepEqual(settings.followingCommands,[custom]);
+  assert.equal(saved,1);
+});
+
 test('read-only volume disables sliders and floating controls without overwriting preferences', async t => {
   const savedAudio = global.Audio, savedDocument = global.document, beforeNotices = controlNotices.length;
   t.after(() => {

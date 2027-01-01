@@ -12,7 +12,7 @@ const { openExternalUrl } = require('./external-url');
 const { disclosure, renderEngineChoice, renderPreview, addTechnicalHelp } = require('./engine-setup');
 const { applyTerms, fitSpeechParts, adjacentContext } = require('./speech-options');
 const { addSpeechContextSetting, addSpeechTermsSettings } = require('./speech-options-settings');
-const { registerReadingMenu, addReadingMenuSettings } = require('./reading-menu');
+const { registerReadingMenu, addReadingMenuSettings, syncEditingToolbar } = require('./reading-menu');
 const { registerOcr, addOcrSettings, openOcr, isImage } = require('./ocr-entry');
 const { loadInitialPreferences, savePreferences } = require('./preferences-storage');
 const { installMiniOutline } = require('./mini-outline-adapter');
@@ -320,6 +320,11 @@ const PRESERVED_RESET_KEYS = [
   'byokProfile', 'readingPositions',
 ];
 
+// System narration sets volume on each utterance, not on an audio element.
+function canAdjustVolume(settings) {
+  return settings.speechEngine === 'system' || supportsPlaybackVolume();
+}
+
 function resetSettings(current) {
   const next = normalizeSettings(null);
   for (const key of PRESERVED_RESET_KEYS) {
@@ -529,18 +534,20 @@ class NoteReaderMobilePlugin extends Plugin {
         this.seekAudioBy(5);
       }
     });
-    this.registerDomEvent(document, 'visibilitychange', () => {
-      this.readingHighlights?.update();
-      if (document.hidden && this.queue.items.length && !mayPlayHidden(this.settings)) {
-        this.pauseReading();
-      }
-      if (!document.hidden) {
-        this.renderViews();
-        this.readingHighlights?.restoreView();
-      }
-    });
+    this.registerDomEvent(document, 'visibilitychange', () => this.onReadingVisibility(document.hidden));
     this.registerDomEvent(window, 'pagehide', () => this.pauseReading());
     this.registerDomEvent(document, 'freeze', () => this.pauseReading());
+  }
+
+  onReadingVisibility(hidden) {
+    if (!hidden) this.activeAudio?.wordSync?.tick();
+    this.readingHighlights?.update();
+    if (hidden) {
+      if (this.queue.items.length && !mayPlayHidden(this.settings)) this.pauseReading();
+    } else {
+      this.renderViews();
+      this.readingHighlights?.restoreView();
+    }
   }
 
   onunload() {
@@ -1118,7 +1125,7 @@ class NoteReaderMobilePlugin extends Plugin {
     if (refs.volumeIconName !== icon) { setIcon(refs.volumeIcon, icon); refs.volumeIconName = icon; }
     refs.volumeLabel.textContent = volume + '%';
     refs.volume.value = String(this.settings.volume ?? 1);
-    const writableVolume = supportsPlaybackVolume();
+    const writableVolume = canAdjustVolume(this.settings);
     refs.volume.disabled = !writableVolume;
     refs.volumeNote.hidden = writableVolume;
     refs.volumeNote.textContent = this.t(
@@ -1230,8 +1237,9 @@ class NoteReaderMobilePlugin extends Plugin {
   applyVolume(value) {
     const number = Number(value);
     const next = Number.isFinite(number) ? Math.max(0, Math.min(1, number)) : 1;
-    if (!supportsPlaybackVolume() ||
-        (this.activeAudio && applyPlaybackVolume(this.activeAudio, next, this.sleepTimer) === false)) {
+    const fading = this.activeAudio && this.sleepTimer?.faded?.audio === this.activeAudio;
+    if (!canAdjustVolume(this.settings) ||
+        (this.activeAudio && !fading && applyPlaybackVolume(this.activeAudio, next, this.sleepTimer) === false)) {
       this.deviceVolumeNotified = true;
       this.showPlaybackControlNotice(this.t(
         'Use device volume controls. Leveling and timer fade-out are unavailable. The timer still stops playback.',
@@ -1240,6 +1248,8 @@ class NoteReaderMobilePlugin extends Plugin {
       return false;
     }
     this.settings.volume = next;
+    // The fade reads the baseline from settings and applies leveling once.
+    if (fading) this.sleepTimer.check();
     this.renderViews();
     return true;
   }
@@ -1513,6 +1523,7 @@ class NoteReaderMobilePlugin extends Plugin {
 
   async resetSettingsToDefaults() {
     const hadCache = this.settings.persistentAudioCache === true;
+    const { readingFloatingToolbar, readingFloatingAction } = this.settings;
     this.settings = resetSettings(this.settings);
     if (this.activeAudio) {
       this.activeAudio.playbackRate = this.settings.speed;
@@ -1521,6 +1532,15 @@ class NoteReaderMobilePlugin extends Plugin {
     await this.saveSettings();
     if (hadCache && !this.settings.persistentAudioCache) {
       try { await deviceCacheFor(this).clear(); } catch {}
+    }
+    if (readingFloatingToolbar && !this.settings.readingFloatingToolbar) {
+      try { await syncEditingToolbar(this); }
+      catch {
+        Object.assign(this.settings, { readingFloatingToolbar, readingFloatingAction });
+        await this.saveSettings();
+        new Notice(this.t('The Editing Toolbar shortcut could not be removed and was kept.',
+          '未能移除 Editing Toolbar 朗读图标，已保留原快捷入口。'));
+      }
     }
     this.readingHighlights?.update(true);
     this.activeAudio?.wordSync?.tick();
@@ -1534,8 +1554,8 @@ class NoteReaderMobilePlugin extends Plugin {
       modal.contentEl.empty();
       modal.contentEl.createEl('h2', { text: zh ? '恢复默认设置？' : 'Reset settings to defaults?' });
       modal.contentEl.createEl('p', { text: zh
-        ? '恢复默认的阅读、播放和引擎偏好设置。保留 API 秘密、在线授权、严格筛选端点、接口地址、界面语言与续读记录。'
-        : 'Restore default reading, playback, and engine preferences. API secrets, online permissions, the strict endpoint filter, endpoints, language, and saved reading positions are kept.' });
+        ? '恢复默认的阅读、播放和引擎偏好设置，移除本插件添加的 Editing Toolbar 图标。保留 API 秘密、在线授权、严格筛选端点、接口地址、界面语言与续读记录。'
+        : 'Restore default reading, playback, and engine preferences and remove the reader’s Editing Toolbar shortcut. API secrets, online permissions, the strict endpoint filter, endpoints, language, and saved reading positions are kept.' });
       createButton(modal.contentEl, { icon: 'x', label: zh ? '取消' : 'Cancel', onClick: () => modal.close() });
       createButton(modal.contentEl, { icon: 'rotate-ccw', label: zh ? '恢复默认设置' : 'Reset settings', onClick: () => this.runSafely(async () => {
         await this.resetSettingsToDefaults();
@@ -3164,7 +3184,7 @@ class NoteReaderMobileSettingTab extends PluginSettingTab {
         .onChange(async (value) => {
           await this.plugin.setPlaybackSpeed(value);
         }));
-    const writableVolume = supportsPlaybackVolume();
+    const writableVolume = canAdjustVolume(this.plugin.settings);
     new Setting(containerEl).setName(ui.volume)
       .setDesc(!writableVolume ? (languageIndex === 2
         ? '请使用设备音量按键调节音量。此设备不支持播放器音量调节，已保存的偏好不变。'
@@ -3377,7 +3397,7 @@ class NoteReaderMobileSettingTab extends PluginSettingTab {
       .setDesc(label('Remove saved positions after confirmation; do not delete audio exports or documents.', '确认后移除保存的阅读位置，不删除导出音频或文档。'))
       .addButton((button) => button.setButtonText(label('Clear positions…', '清除记录…')).onClick(() => this.plugin.confirmClearReadingPositions()));
     new Setting(containerEl).setName(label('Reset settings', '恢复默认设置'))
-      .setDesc(label('Restore default reading, playback, and engine preferences after confirmation. API secrets, online permissions, endpoints, language, and saved reading positions are kept.', '确认后恢复默认的阅读、播放与引擎偏好设置；保留 API 秘密、在线授权、接口地址、界面语言和续读记录。'))
+      .setDesc(label('Restore default reading, playback, and engine preferences after confirmation. API secrets, online permissions, the strict endpoint filter, endpoints, language, and saved reading positions are kept.', '确认后恢复默认的阅读、播放与引擎偏好设置；保留 API 秘密、在线授权、严格筛选端点、接口地址、界面语言和续读记录。'))
       .addButton((button) => {
         button.setButtonText(label('Reset settings…', '恢复默认设置…'));
         button.setWarning?.();

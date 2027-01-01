@@ -10,7 +10,7 @@ buildSync({
   platform: 'browser', format: 'cjs', target: 'es2020', charset: 'utf8', outfile: 'main.js', logLevel: 'warning',
   dropLabels: ['COZY_TEST'], define: {
     __COZY_OCR_HASH__: JSON.stringify(resources.sha256),
-    __COZY_OCR_TAG__: local ? JSON.stringify('3.2.0') : 'undefined',
+    __COZY_OCR_TAG__: local ? JSON.stringify('3.2.1') : 'undefined',
   }
 });
 console.log(`Optional OCR resource pack: ${resources.bytes} bytes; excluded from main.js.`);

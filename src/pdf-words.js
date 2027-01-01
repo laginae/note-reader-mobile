@@ -64,6 +64,9 @@ function renderedRuns(viewer, targets, chunk) {
 class MobilePdfWords {
   constructor(viewer,targets,text) {
     this.text=text;
+    this.viewer=viewer;
+    this.targets=targets;
+    this.retries=0;
     this.runs=renderedRuns(viewer,targets,text);
     this.sentence=new PdfInk('sentence');
     this.word=new PdfInk('word');
@@ -71,17 +74,47 @@ class MobilePdfWords {
   draw(cue,mode,overlays) {
     const word=mode!=='sentence' && cue?.word;
     const key=[mode,cue?.sentence?.start,word?.start,word?.end].join(':');
-    if (key===this.key && this.word.marks.every(el=>el.isConnected) && this.sentence.marks.every(el=>el.isConnected)) return;
+    if (key===this.key && this.retryTimer==null && this.word.marks.every(el=>el.isConnected) && this.sentence.marks.every(el=>el.isConnected)) return;
+    clearTimeout(this.retryTimer);
+    this.retryTimer=null;
+    if (this.cueStart!==cue?.sentence?.start) {
+      this.cueStart=cue?.sentence?.start;
+      this.retries=0;
+    }
     this.key=key;
     const precise=this.word.draw(word ? pdfRects(this.runs,this.text,word) : []);
     const sentence=cue && (mode!=='word'||!precise) && cue.sentence;
-    if (this.active!==sentence?.start || !this.sentence.marks.every(el=>el.isConnected)) {
+    if (this.active!==sentence?.start || (sentence && !this.sentence.marks.length) || !this.sentence.marks.every(el=>el.isConnected)) {
       this.active=sentence?.start;
       this.sentence.draw(sentence ? pdfRects(this.runs,this.text,sentence) : []);
     }
     const hide=!!(this.sentence.marks.length || mode==='word' && precise);
     for (const overlay of overlays) overlay.classList.toggle('cozycat-pdf-muted',hide);
+    // The text layer may mount before its ranges have geometry. Retry even
+    // when paused, but never poll an unmappable formula for the whole chunk.
+    if (((sentence && !this.sentence.marks.length) || (word && !precise)) &&
+        this.retries<3 && this.targets.some(target=>target.literalLength) && overlays.some(el=>el.isConnected)) {
+      this.retryTimer=setTimeout(()=>{
+        this.retryTimer=null;
+        if (!overlays.some(el=>el.isConnected) || globalThis.document?.hidden) return;
+        this.retries++;
+        try {
+          this.runs=renderedRuns(this.viewer,this.targets,this.text);
+          this.key=undefined;
+          this.draw(cue,mode,overlays);
+        } catch {
+          // The viewer can close or swap pages between scheduling and layout.
+          this.clear();
+          for (const overlay of overlays) overlay.classList.remove('cozycat-pdf-muted');
+        }
+      },[80,200,500][this.retries]);
+    }
   }
-  clear(){ this.active=this.key=undefined; this.sentence.clear(); this.word.clear(); }
+  clear(){
+    clearTimeout(this.retryTimer);
+    this.retryTimer=null; this.retries=0;
+    this.cueStart=this.active=this.key=undefined;
+    this.sentence.clear(); this.word.clear();
+  }
 }
 module.exports={MobilePdfWords,viewportRect};

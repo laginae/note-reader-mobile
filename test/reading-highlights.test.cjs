@@ -6,6 +6,12 @@ const { splitTextForSpeechChunks } = require('../src/sentence-chunker');
 const { markdownBlocks, mapSpeechBlocks, markdownHighlightSource, pdfHighlightBlocks } = require('../src/highlight-source');
 const { ReadingHighlights } = require('../src/reading-highlights');
 
+test('line-start inline code does not merge later headings or paragraphs', () => {
+  const text = '```sample```\n\nFirst.\n\n# Second\nLast.';
+  assert.deepEqual(markdownBlocks(text).map(b => b.text.trim()), ['```sample```','First.','# Second','Last.']);
+  assert.equal(markdownBlocks('~~~~js\n\n~~~\n\nContent\n~~~~\n\nNext').length,2);
+});
+
 test('highlighting is on by default and can be disabled without persisting source data', () => {
   assert.equal(normalizeSettings({}).readingHighlight, true);
   const settings = normalizeSettings({ readingHighlight: false, highlightSource: 'private' });
@@ -333,6 +339,32 @@ test('PDF passage overlays use percentage coordinates when viewport dimensions a
   controller.dispose();
 });
 
+test('a paused PDF retries missing text geometry only briefly and cancels on clear', t => {
+  const { JSDOM } = require('jsdom');
+  const { MobilePdfWords } = require('../src/pdf-words');
+  const dom = new JSDOM('<main><div class="textLayer"><span>Sample</span></div><aside></aside></main>');
+  t.after(() => dom.window.close());
+  t.mock.timers.enable({apis:['setTimeout']});
+  const page = dom.window.document.querySelector('main'), overlay = page.querySelector('aside');
+  const rect = {left:0, top:0, width:60, height:20};
+  page.getBoundingClientRect = page.querySelector('span').getBoundingClientRect = () => rect;
+  let ready = false, calls = 0;
+  dom.window.Range.prototype.getClientRects = () => { calls++; return ready ? [rect] : []; };
+  const viewer = {getPageView:()=>({div:page, viewport:{convertToViewportRectangle:r=>r}})};
+  const marks = new MobilePdfWords(viewer,[{page:1,rect:[0,0,60,20],start:0,literalLength:6}],'Sample');
+  const draw = () => marks.draw({sentence:{start:0,end:6}},'sentence',[overlay]);
+  draw(); ready = true; t.mock.timers.tick(80);
+  assert.equal(marks.sentence.marks.length,1);
+  marks.clear(); ready = false; draw(); marks.clear();
+  const cleared = calls;
+  t.mock.timers.tick(1000);
+  assert.equal(calls,cleared);
+  draw();
+  for (let i=0;i<10;i++) t.mock.timers.tick(1000);
+  assert.equal(calls-cleared,4);
+  assert.equal(overlay.classList.contains('cozycat-pdf-muted'),false);
+});
+
 test('MobilePdfWords redraws detached sentence overlays and unmutes fallback if page detaches', t => {
   const { JSDOM } = require('jsdom');
   const { MobilePdfWords } = require('../src/pdf-words');
@@ -351,6 +383,12 @@ test('MobilePdfWords redraws detached sentence overlays and unmutes fallback if 
   const targets = mapSpeechBlocks([{ speech: 'Helloworld.', target: { page: 1, kind: 'pdf', rect: [20, 40, 140, 54], literalLength: 11 } }], ['Hello world.'])[0];
   const words = new MobilePdfWords(viewer, targets, 'Hello world.');
   const cue = { sentence: { start: 0, end: 12 }, word: { start: 0, end: 5 } };
+  const rects = dom.window.Range.prototype.getClientRects;
+  dom.window.Range.prototype.getClientRects = () => [];
+  words.draw(cue, 'dual', [overlay]);
+  assert.equal(words.sentence.marks.length,0);
+  assert.equal(overlay.classList.contains('cozycat-pdf-muted'),false);
+  dom.window.Range.prototype.getClientRects = rects;
   words.draw(cue, 'dual', [overlay]);
   const initialSentence = page.querySelector('.cozycat-pdf-sentence');
   assert.ok(initialSentence?.isConnected);
